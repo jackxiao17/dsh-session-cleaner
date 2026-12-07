@@ -4,7 +4,7 @@
 
 A DSH (DeepSeek Harness) desktop plugin that puts a **"DSH Session Cleaner"** into the app: every session's `···` menu gets a red **Delete** item (currently before "Archive") that moves the session into a recycle bin, and the sidebar footer gets a **Session Recycle Bin** entry with search, restore and permanent deletion.
 
-Version 0.8.1 keeps the safety-first policy: ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them.
+Version 0.8.2 keeps the safety-first policy and targets DSH stable releases, with `0.2.2-rc.5` as the current compatibility baseline: ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been compatibility-tested and are not promised support.**
 
 ## Screenshots
 
@@ -40,12 +40,12 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 
 ## Compatibility
 
-- **0.8.1 requires DeepSeek Harness `>=0.2.3-alpha.2 <0.3.0`**. The target verification version is `0.2.3-alpha.2`; this release adds confirmed force deletion for open or recently viewed sessions.
+- **Maintenance policy:** this plugin targets DeepSeek Harness stable releases only; `0.2.2-rc.5` is the current compatibility baseline, with the declared range `>=0.2.2-rc.5 <0.3.0`. **Alpha builds have not been compatibility-tested and are not promised support.**
 - **Supported:** the default JSONL Session backend and default sessions root; projection caches use the default JSON storage layout. Subagent trees are handled together.
 - **Fail-closed:** ordinary deletion asks for confirmation when a session is live. Force deletion returns `409` if an active job or terminal remains, or if no official disposal handle is available. SQLite, an unknown Session backend, or a custom sessions root is refused too.
-- **Node.js:** `^24.22.3 || >=26.13.1`, matching DSH `0.2.3-alpha.2`.
+- **Node.js:** `>=24.9.0`, covering the runtime requirements of the current stable compatibility baseline.
 - **Verification status:** automated commands are listed below; real-machine platforms, coverage and results are recorded in the corresponding release notes.
-- **DSH `0.2.2` and earlier are not supported; `0.3.0` and later are not declared yet.** After a major DSH upgrade, upgrade the plugin first if the menu disappears or an action reports an error; recycle-bin data remains under `~/.dsh/dsh-session-cleaner/trash/`.
+- **Versions before DSH `0.2.2-rc.5` and DSH `0.3.0` or later are not declared yet.** After a major DSH upgrade, upgrade the plugin first if the menu disappears or an action reports an error; recycle-bin data remains under `~/.dsh/dsh-session-cleaner/trash/`.
 
 ## Usage
 
@@ -74,12 +74,14 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 
 ## Known limits
 
-- DSH's plugin interfaces carry no official stability promise. When a host contract is unsupported, 0.8.1 fails closed instead of degrading to private teardown.
+- DSH's plugin interfaces carry no official stability promise. When a host contract is unsupported, 0.8.2 fails closed instead of degrading to private teardown.
 - The bin occupies disk space (the panel shows the total) and is capped by the 30-day retention.
-- **Live sessions require confirmation:** ordinary deletion never tears down a live Agent directly. Force deletion requires an official `AgentHandle`, closes children before parents, then re-checks jobs and terminals. A missing handle, timeout or still-live registry refuses to move files.
-- **Subagent safety gate:** official catalogs and `drainDescendants` are used; a still-running catalog or nonzero capacity refuses deletion. Non-root subagents are not force-deleted directly, avoiding damage to siblings in the same tree.
+- **Live sessions require confirmation:** ordinary deletion never tears down a live Agent directly. Force deletion requires an official `AgentHandle`, closes children before parents, then re-checks jobs and terminals. A missing handle, timeout or still-live registry refuses to move files. Force deletion is not transactional: if a post-close check fails, the session may already be closed but will not move to the recycle bin.
+- **Subagent safety gate:** official catalogs and `drainDescendants` are used; a still-running catalog or nonzero capacity refuses deletion. When rc5 has no `capacityOf`, the plugin instead verifies through the official live Agent/Session registries that the entire known subagent tree is empty. Non-root subagents are not force-deleted directly, avoiding damage to siblings in the same tree.
 - **Config-driven Agent limit:** Agents created directly by DSH configuration do not pass through the capturable official handle factory, so force deletion is unavailable. Ordinary cold-session deletion is unaffected.
 - **Default JSONL + default sessions root only:** SQLite, an unknown backend or a custom sessions root returns `409` instead of creating a “successful” bin entry while the real log stays untouched. Custom storage routes are outside the supported scope.
+- **Session ID scope:** recycle-bin and metadata files use the raw session id, so filesystem-safe ids such as standard `session-<uuid>` values are supported. Configured/imported ids containing Unicode, path separators or Windows-special characters are explicitly refused.
+- **Concurrency boundary:** a final cold check runs immediately before rename, but DSH exposes no public session reserve/lease API, so a very small cross-system race remains between that check and the filesystem move. Closing the session first is safest.
 - **Schedule reversibility:** active tasks are paused on delete and restored on restore. A one-shot task whose execution time has already passed may not recover its original timing semantics; the UI reports that explicitly. Permanent delete removes tasks for good.
 - **Restore is not guaranteed to be byte-identical:** archived sessions still return to the archive; if the original anchor was deleted, the session returns to the top of the sidebar and the result says so.
 - **Two log directories for the same id are refused:** paths are listed so one copy is not deleted while another survives behind a success result.
@@ -141,6 +143,7 @@ npm test
 Or run the maintainer scripts separately (they do not take part in the runtime and are not packed into the release):
 
 ```powershell
+node scripts/verify-compat.mjs
 node scripts/verify.mjs
 node scripts/verify-safety.mjs
 node scripts/verify-force-delete.mjs
@@ -148,9 +151,23 @@ node scripts/verify-client-layout.mjs
 node scripts/verify-client-behavior.mjs
 ```
 
-`verify.mjs` covers core delete/restore/cache/locking/reconciliation/retention paths and Client registrations. `verify-safety.mjs` covers live sessions, backends, schedules and interrupted-restore safety. `verify-force-delete.mjs` locks official-handle capture and forced teardown boundaries. `verify-client-layout.mjs` locks the sidebar footer layout. `verify-client-behavior.mjs` locks permanent-delete feedback and force-delete confirmation. Release only after all five pass.
+`verify-compat.mjs` locks the version range and rc5's two-argument factory signatures. `verify.mjs` covers core delete/restore/cache/locking/reconciliation/retention paths and Client registrations. `verify-safety.mjs` covers live sessions, backends, schedules, the rc5 subagent fallback and interrupted-restore safety. `verify-force-delete.mjs` locks official-handle capture and forced teardown boundaries. `verify-client-layout.mjs` locks the sidebar footer layout. `verify-client-behavior.mjs` locks permanent-delete feedback and force-delete confirmation. Release only after all six pass.
 
 ## Changelog
+
+### 0.8.2 (restore DSH 0.2.2-rc.5 stable compatibility)
+
+- **Fixed the plugin being disabled after rolling back to stable:** `engines.dsh` now targets stable releases with `>=0.2.2-rc.5 <0.3.0`, and the Node baseline is aligned to `>=24.9.0`. After reinstalling DSH, make sure the plugin remains in the profile's bundles list.
+- **Clarified the compatibility policy:** stable releases are the only maintenance target, with rc5 as the current baseline; alpha builds are untested and not promised support, so prerelease compatibility is no longer declared through the version range.
+- **Fixed force delete being refused on rc5:** rc5 provides `listDescendants` / `drainDescendants` but not the newer hosts' `capacityOf`. When available, capacity is still checked; otherwise the plugin verifies the official live Agent/Session registries after drain and refuses to close the root or move files if any known subagent remains live.
+- **No safety downgrade:** official-catalog diagnostics, depth overflow, post-drain running state, nonzero capacity and live residue all remain fail-closed.
+- **Added a post-dispose terminal check:** after forced disposal, `terminals.hasOwnerActivity` is called again with the original Agent object; an active terminal refuses file movement, and the confirmation copy explains that the session may already be closed without reaching the bin.
+- **Protected the HTTP API with host admission:** every endpoint now passes through `connection.admit` for Host/Origin and browser authentication checks; unauthenticated requests receive 401/403 instead of bypassing DSH's `/api` protections.
+- **Added optimistic concurrency to permanent schedule deletion:** `edit(delete)` carries `expectedUpdatedAt`; a task edited or retargeted after listing causes a conflict and preserves the recycle-bin snapshot.
+- **Used the official archive lifecycle:** trash/restore prefer `workspaceRegistry.unarchiveSession` / `archiveSession`, so other plugins receive the expected archive events.
+- **Added a final cold-session barrier before moving:** after schedule pauses and metadata writes, Agent/Session, jobs and terminals are checked again immediately before rename, preventing a newly resumed session from being moved.
+- **Improved current-session guidance:** sessions opened before the plugin loaded now explicitly ask for a full DSH restart, and error toasts show only one X icon.
+- **Expanded regressions:** covers rc5 without `capacityOf`, live residue, late children, post-dispose terminals, API admission, schedule conflicts, archive events and a session resumed before rename; all 391 checks pass.
 
 ### 0.8.1 (force delete open/recently viewed sessions)
 
@@ -160,9 +177,9 @@ node scripts/verify-client-behavior.mjs
 - **Deterministic cache checkpoint:** family Sessions are checkpointed through the official projection-cache write after disposal and before the snapshot is read, avoiding stale cache data on restore.
 - **Added a confirmation overlay:** it reuses the active theme and `shell.overlay`, disables buttons while busy, and prevents duplicate submission.
 - **Expanded regressions:** official-handle capture, disposal order, timeout, rejection, still-live state, active jobs and Client confirmation are covered; all 360 checks pass.
-- **Real-machine force-delete verification passed:** on Windows Desktop + DSH `0.2.3-alpha.2`, a real JSONL v4/zstd session was opened, left in recent views, force-deleted to the bin and restored to the sidebar. Log and cache SHA256 values matched byte-for-byte, and the bin snapshot/directory were cleaned correctly.
+- **Real-machine force-delete verification passed:** on Windows Desktop + the then-current `0.2.3` prerelease test host, a real JSONL v4/zstd session was opened, left in recent views, force-deleted to the bin and restored to the sidebar. Log and cache SHA256 values matched byte-for-byte, and the bin snapshot/directory were cleaned correctly. This is a historical result only; current alpha builds are untested.
 
-### 0.8.0 (DSH 0.2.3-alpha.2 + safety-first)
+### 0.8.0 (safety-first)
 
 - **Fixed the interrupted-restore crash window:** when files are home but metadata restoration did not finish, startup reconciliation resumes cache, workspace, pin/archive and schedule restoration from the snapshot. Partial child restores are retryable, family slots restore child-before-parent, incomplete metadata keeps the snapshot, and duplicate home/bin copies are refused instead of overwritten.
 - **Permanent delete no longer reports false success:** the Client checks every `deleted` result and reports the exact failed items if any delete or empty-bin operation is only partially complete.
@@ -174,9 +191,9 @@ node scripts/verify-client-behavior.mjs
 - **Fail-closed storage backends:** only the default JSONL backend and default storage root are supported; SQLite, unknown backends and custom roots are refused instead of producing false success.
 - **Reversible schedules:** active tasks are paused on delete and re-enabled on restore; only permanent delete removes them.
 - **Stronger events and validation:** cold sessions no longer emit a fabricated `session/disposed`; v4 headers, subagent `origin`, path identity and depth checks are tightened.
-- **Menu and docs aligned:** Delete currently appears before Archive; the Node requirement is now `^24.22.3 || >=26.13.1`; the minimum supported DSH version is tightened to `>=0.2.3-alpha.2 <0.3.0`, and DSH 0.2.2 or earlier is no longer declared compatible.
+- **Menu and docs aligned:** Delete currently appears before Archive; the Node requirement is now `^24.22.3 || >=26.13.1`; at the time, only the `0.2.3` prerelease test host was declared, and DSH 0.2.2 or earlier was no longer declared compatible. Version 0.8.2 replaces that range with the stable-release policy.
 - **Verification upgraded:** `scripts/verify-safety.mjs`, `scripts/verify-client-layout.mjs` and `scripts/verify-client-behavior.mjs` add safety, Client layout and batch-delete feedback regressions; `npm test` runs all four.
-- **Real-machine verification passed:** Windows Desktop + DSH `0.2.3-alpha.2`; a dedicated JSONL v4/zstd cold session completed delete → restore → delete again → permanent delete, log and cache hashes matched byte-for-byte, a live session was safely refused with `409` and no side effects, and all test data was removed.
+- **Real-machine verification passed:** Windows Desktop + the then-current `0.2.3` prerelease test host; a dedicated JSONL v4/zstd cold session completed delete → restore → delete again → permanent delete, log and cache hashes matched byte-for-byte, a live session was safely refused with `409` and no side effects, and all test data was removed. This is a historical result only; current alpha builds are untested.
 
 ### 0.7.9 (DSH 0.2.2-rc.5 adaptation + three data-safety fixes)
 

@@ -297,6 +297,9 @@ if ($SkipRelease) {
         "下载下方 ``$zipName`` 解压得到 ``dsh-session-cleaner/`` 文件夹，按 README「安装」小节放入 ``~/.dsh/profiles/desktop/local/`` 并在 profile 的 ``package.json`` 里登记后重启 DSH。"
         '已装用户直接覆盖两处插件目录即可（详见 README「开发与同步」）。'
         ''
+        '### 兼容口径'
+        '仅针对 DeepSeek Harness 稳定版更新，当前兼容基线为 `0.2.2-rc.5`；alpha 版未做兼容性测试，不承诺支持。'
+        ''
         '### 校验'
         "``SHA256($zipName) = $sha``"
     ) | Set-Content -LiteralPath $notesPath -Encoding utf8

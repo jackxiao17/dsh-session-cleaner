@@ -83,5 +83,7 @@ assert.match(source, /"force\.title"/, 'force confirmation title must be localiz
 assert.match(source, /"force\.message"/, 'force warning must be localized');
 assert.match(source, /"force\.confirm"/, 'force action label must be localized');
 assert.match(source, /"toast\.liveHandleUnavailable"/, 'missing official handle guidance must be localized');
+assert.match(source, /r\.reason === "live-handle-unavailable"/, 'missing-handle reason must select the specific guidance');
+assert.ok(!source.includes('toastStore.show("✕ '), 'toast messages must not prepend a second error icon');
 
-console.log('client behavior: 17 passed / 0 failed');
+console.log('client behavior: 19 passed / 0 failed');

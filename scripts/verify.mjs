@@ -214,7 +214,10 @@ function makeHost(home, opts = {}) {
     workspaceRegistry: registry,
     storageDomain,
     schedule: opts.noSchedule ? undefined : schedule,
-    sessionPersistence
+    sessionPersistence,
+    connection: {
+      admit: () => opts.connectionRejection === undefined ? { peer: {} } : { rejection: opts.connectionRejection }
+    }
   };
   const ctx = {
     logger: { info: (m) => log.infos.push(String(m)), warn: (m) => log.warnings.push(String(m)), error: (m) => log.warnings.push(String(m)) },
@@ -598,6 +601,15 @@ console.log("\n[5] 边界与错误路径");
   const removedDelete = await call(host3, "POST", "/delete", { sessionId: SID });
   eq(removedDelete.status, 404, "已移除的 /delete 端点 → 404");
   await rm(h3.home, { recursive: true, force: true });
+
+  // 所有插件 HTTP 端点都必须经过 DSH 的 Connection 准入，不能成为绕过 /api 鉴权的旁路。
+  const h4 = await makeHome();
+  const host4 = makeHost(h4.home, { connectionRejection: 401 });
+  mod.apply(host4.ctx);
+  const unauthorized = await call(host4, "GET", "/health");
+  eq(unauthorized.status, 401, "未认证请求 → 401");
+  eq(unauthorized.body, "unauthorized", "401 响应不泄漏插件数据");
+  await rm(h4.home, { recursive: true, force: true });
 }
 
 // ───────────────────────── 6. 启动对账 ─────────────────────────
@@ -798,7 +810,7 @@ console.log("\n[9] 客户端 bundle（slot 注册与语言包）");
   ok(effects.some(l => String(l).includes("styles")), "注入了样式 effect");
 }
 
-// ───────────────────────── 9b. 0.8.1 / 0.2.3 适配项 ─────────────────────────
+// ───────────────────────── 9b. 0.8.2 / 稳定版口径与 rc5 适配项 ─────────────────────────
 
 console.log("\n[9b] 浮层拖拽区与旧格式工件");
 {
@@ -820,9 +832,9 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
   }
   ok(/\.scl-footerSlot\{[^}]*width:auto/.test(clientSource), ".scl-footerSlot 使用 width:auto 自适应宽度");
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-  // 最低版本与当前真机验证宿主对齐；旧版真机兼容测试暂不开展，不能继续声明支持。
-  eq(manifest.engines?.dsh, ">=0.2.3-alpha.2 <0.3.0",
-    "package.json 要求 DSH >=0.2.3-alpha.2 <0.3.0");
+  // 仅针对稳定版维护；rc5 是当前兼容基线，不再声明预发布版兼容。
+  eq(manifest.engines?.dsh, ">=0.2.2-rc.5 <0.3.0",
+    "package.json 要求 DSH 稳定版范围（rc.5 基线至 0.3.0 之前）");
 }
 
 // ───────────────────────── 10. 截图声明与仓库一致性 ─────────────────────────
