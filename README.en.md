@@ -4,7 +4,7 @@
 
 A DSH (DeepSeek Harness) desktop plugin that puts a **"DSH Session Cleaner"** into the app: every session's `···` menu gets a red **Delete** item (currently before "Archive") that moves the session into a recycle bin, and the sidebar footer gets a **Session Recycle Bin** entry with search, restore and permanent deletion.
 
-Version 0.8.2 keeps the safety-first policy and targets DSH stable releases, with `0.2.2-rc.5` as the current compatibility baseline: ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been compatibility-tested and are not promised support.**
+Version 0.8.3 keeps the safety-first policy and targets DSH stable releases, with `0.2.2-rc.5` as the current compatibility baseline: ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been fully compatibility-tested and are not promised support; 0.8.3 fixes the dynamic-injection compatibility issue on alpha.2.**
 
 ## Screenshots
 
@@ -40,7 +40,7 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 
 ## Compatibility
 
-- **Maintenance policy:** this plugin targets DeepSeek Harness stable releases only; `0.2.2-rc.5` is the current compatibility baseline, with the declared range `>=0.2.2-rc.5 <0.3.0`. **Alpha builds have not been compatibility-tested and are not promised support.**
+- **Maintenance policy:** this plugin targets DeepSeek Harness stable releases only; `0.2.2-rc.5` is the current compatibility baseline, with the declared range `>=0.2.2-rc.5 <0.3.0`. **Alpha builds have not been fully compatibility-tested and are not promised support; 0.8.3 fixes the dynamic-injection compatibility issue on alpha.2.**
 - **Supported:** the default JSONL Session backend and default sessions root; projection caches use the default JSON storage layout. Subagent trees are handled together.
 - **Fail-closed:** ordinary deletion asks for confirmation when a session is live. Force deletion returns `409` if an active job or terminal remains, or if no official disposal handle is available. SQLite, an unknown Session backend, or a custom sessions root is refused too.
 - **Node.js:** `>=24.9.0`, covering the runtime requirements of the current stable compatibility baseline.
@@ -74,7 +74,7 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 
 ## Known limits
 
-- DSH's plugin interfaces carry no official stability promise. When a host contract is unsupported, 0.8.2 fails closed instead of degrading to private teardown.
+- DSH's plugin interfaces carry no official stability promise. When a host contract is unsupported, 0.8.3 fails closed instead of degrading to private teardown.
 - The bin occupies disk space (the panel shows the total) and is capped by the 30-day retention.
 - **Live sessions require confirmation:** ordinary deletion never tears down a live Agent directly. Force deletion requires an official `AgentHandle`, closes children before parents, then re-checks jobs and terminals. A missing handle, timeout or still-live registry refuses to move files. Force deletion is not transactional: if a post-close check fails, the session may already be closed but will not move to the recycle bin.
 - **Subagent safety gate:** official catalogs and `drainDescendants` are used; a still-running catalog or nonzero capacity refuses deletion. When rc5 has no `capacityOf`, the plugin instead verifies through the official live Agent/Session registries that the entire known subagent tree is empty. Non-root subagents are not force-deleted directly, avoiding damage to siblings in the same tree.
@@ -154,6 +154,12 @@ node scripts/verify-client-behavior.mjs
 `verify-compat.mjs` locks the version range and rc5's two-argument factory signatures. `verify.mjs` covers core delete/restore/cache/locking/reconciliation/retention paths and Client registrations. `verify-safety.mjs` covers live sessions, backends, schedules, the rc5 subagent fallback and interrupted-restore safety. `verify-force-delete.mjs` locks official-handle capture and forced teardown boundaries. `verify-client-layout.mjs` locks the sidebar footer layout. `verify-client-behavior.mjs` locks permanent-delete feedback and force-delete confirmation. Release only after all six pass.
 
 ## Changelog
+
+### 0.8.3 (fix alpha.2 Connection dynamic injection)
+
+- **Fixed Issue #1:** every delete operation on alpha.2 failed with `cannot get property "connection.authentication" without inject`. The 0.8.2 admission gate accessed the nested authentication service through Cordis's traceable proxy without the matching injected context.
+- **Dynamic optional injection:** rc5 continues to call `connection.admit()` directly. When the host provides `connection.authentication`, the plugin dynamically injects the full context before calling `connection.admit()`. The nested service is not a top-level hard dependency, so rc5 still loads normally.
+- **Regression and integration verification:** added an Issue #1 regression case, verified `/health` with the real alpha.2 Cordis + Connection services (200 OK), and confirmed rc5 delete/restore on a real machine. All 394 checks pass.
 
 ### 0.8.2 (restore DSH 0.2.2-rc.5 stable compatibility)
 

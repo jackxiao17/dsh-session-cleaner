@@ -1,8 +1,8 @@
 {
   "name": "dsh-session-cleaner",
-  "version": "0.8.2",
-  "description": "DSH 会话清理插件：冷会话直接移入可恢复回收站；已打开或最近浏览的会话在明确警告并确认后，通过 DSH 官方生命周期句柄关闭再删除。支持标题/正文搜索、恢复与彻底删除，清理工作区记账、置顶、归档和投影缓存；活动定时任务暂停而非删除，恢复时还原。SQLite、未知后端与自定义 sessions root 会安全拒绝。仅针对 DeepSeek Harness 稳定版更新，当前兼容基线为 0.2.2-rc.5；alpha 版未做兼容性测试，不承诺支持。",
-  "about": "DSH 会话清理：可恢复回收站、确认后强制删除、定时任务恢复与彻底删除。仅针对稳定版更新，当前兼容基线 0.2.2-rc.5；alpha 版未做兼容性测试 | DSH session cleaner focused on stable releases; rc5 is the current compatibility baseline; alpha builds are untested",
+  "version": "0.8.3",
+  "description": "DSH 会话清理插件：冷会话直接移入可恢复回收站；已打开或最近浏览的会话在明确警告并确认后，通过 DSH 官方生命周期句柄关闭再删除。支持标题/正文搜索、恢复与彻底删除，清理工作区记账、置顶、归档和投影缓存；活动定时任务暂停而非删除，恢复时还原。SQLite、未知后端与自定义 sessions root 会安全拒绝。仅针对 DeepSeek Harness 稳定版更新，当前兼容基线为 0.2.2-rc.5；alpha 版未做完整兼容性测试，不承诺支持。",
+  "about": "DSH 会话清理：可恢复回收站、确认后强制删除、定时任务恢复与彻底删除。仅针对稳定版更新，当前兼容基线 0.2.2-rc.5；alpha 未做完整兼容性测试 | DSH session cleaner focused on stable releases; rc5 is the current baseline; alpha compatibility is best-effort",
   "license": "MIT",
   "keywords": [
     "dsh",

@@ -215,7 +215,7 @@ function makeHost(home, opts = {}) {
     storageDomain,
     schedule: opts.noSchedule ? undefined : schedule,
     sessionPersistence,
-    connection: {
+    connection: opts.connection ?? {
       admit: () => opts.connectionRejection === undefined ? { peer: {} } : { rejection: opts.connectionRejection }
     }
   };
@@ -226,6 +226,14 @@ function makeHost(home, opts = {}) {
     emit: () => {},
     webServer: { register: (route) => { routes.push(route); return () => {}; } }
   };
+  if (opts.nestedConnection !== undefined) {
+    const nestedCtx = { get: (name) => name === "connection" ? opts.nestedConnection : services[name] };
+    ctx.inject = (names, callback) => {
+      if (!Array.isArray(names) || !names.includes("connection.authentication")) return;
+      const dispose = callback(nestedCtx);
+      if (typeof dispose === "function") disposers.push(dispose);
+    };
+  }
   return { ctx, routes, log, call, slots, global, schedules, projRows, disposers, timers };
 }
 
@@ -610,6 +618,27 @@ console.log("\n[5] 边界与错误路径");
   eq(unauthorized.status, 401, "未认证请求 → 401");
   eq(unauthorized.body, "unauthorized", "401 响应不泄漏插件数据");
   await rm(h4.home, { recursive: true, force: true });
+
+  // Issue #1：alpha.2 把认证拆为 connection.authentication。普通 connection
+  // 代理直接 admit 会抛出 without inject；动态注入后应改走完整上下文。
+  const h5 = await makeHome();
+  const nestedAdmissions = [];
+  const host5 = makeHost(h5.home, {
+    connection: {
+      admit() { throw new Error('cannot get property "connection.authentication" without inject'); }
+    },
+    nestedConnection: {
+      authentication: {
+        authenticate(req) { nestedAdmissions.push(req.method); return { peer: {} }; }
+      },
+      admit(req) { return this.authentication.authenticate(req); }
+    }
+  });
+  mod.apply(host5.ctx);
+  const alphaAdmitted = await call(host5, "GET", "/health");
+  eq(alphaAdmitted.status, 200, "alpha.2 嵌套认证服务通过动态 inject 正常准入");
+  eq(nestedAdmissions.length, 1, "动态注入确实使用 connection.authentication 上下文");
+  await rm(h5.home, { recursive: true, force: true });
 }
 
 // ───────────────────────── 6. 启动对账 ─────────────────────────
@@ -835,6 +864,8 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
   // 仅针对稳定版维护；rc5 是当前兼容基线，不再声明预发布版兼容。
   eq(manifest.engines?.dsh, ">=0.2.2-rc.5 <0.3.0",
     "package.json 要求 DSH 稳定版范围（rc.5 基线至 0.3.0 之前）");
+  ok(!mod.inject.includes("connection.authentication"),
+    "connection.authentication 仅动态注入，不破坏 rc5 加载");
 }
 
 // ───────────────────────── 10. 截图声明与仓库一致性 ─────────────────────────
