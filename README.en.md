@@ -155,6 +155,12 @@ node scripts/verify-client-behavior.mjs
 
 ## Changelog
 
+### 0.8.4 (align dialog colors with DSH layer scale; fix dark-theme stepping)
+
+- **Fixed dark-mode color stepping:** the recycle-bin/detail/confirm dialog panel used `--dsw-alias-bg-overlay` (dark = 700 mid-gray), which reads washed-out and "patch-like" against the app's near-black base; controls used `--dsw-alias-bg-base` (dark = 950), a second step inside the dialog.
+- **Layer-scale tokens:** the panel now uses `--dsw-alias-bg-layer-2` (dark = 850, same family as app surfaces; light = 00, a pure-white dialog), controls now use `--dsw-alias-bg-layer-3` (dark = 800, matching DSH content-page card tiers; light = 00, unchanged), with a layer-2 fallback background on `.scl-panel`.
+- **No functional change:** only palette colors and one CSS fallback; delete/restore/purge logic, the HTTP API and locales are untouched. Client regression (layout/behavior/compat) passes; the full suite runs on the office PC as part of the release flow.
+
 ### 0.8.3 (fix alpha.2 Connection dynamic injection)
 
 - **Fixed Issue #1:** every delete operation on alpha.2 failed with `cannot get property "connection.authentication" without inject`. The 0.8.2 admission gate accessed the nested authentication service through Cordis's traceable proxy without the matching injected context.

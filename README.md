@@ -153,6 +153,12 @@ node scripts/verify-client-behavior.mjs
 
 ## 更新记录
 
+### 0.8.4（弹窗配色对齐 DSH 层色阶，修复深色跳档）
+
+- **修复深色模式跳档**：回收站/详情/确认弹窗面板原用 `--dsw-alias-bg-overlay`（深色为 700 中灰），对着 950 近黑的应用底色发亮、有"补丁感"；控件原用 `--dsw-alias-bg-base`（深色为 950 近黑），在弹窗内再跳一档。
+- **改用层色阶令牌**：面板底色改 `--dsw-alias-bg-layer-2`（深色=850，与应用表面同族；浅色=00 纯白，弹窗由浅灰升级为白底）；控件底色改 `--dsw-alias-bg-layer-3`（深色=800，与 DSH 内容页卡片同阶；浅色=00，零变化）；`.scl-panel` 类补一层 layer-2 兜底背景。
+- **零功能改动**：仅调色板取色与一行 CSS 兜底；删除/恢复/彻底删除逻辑、HTTP API、locale 均未变；客户端回归（layout/behavior/compat）全部通过，全量验证台按发版流程在办公电脑运行。
+
 ### 0.8.3（修复 alpha.2 Connection 动态注入兼容）
 
 - **修复 Issue #1**：alpha.2 上所有删除操作会报 `cannot get property "connection.authentication" without inject`。原因是 0.8.2 新增的 `connection.admit()` 在 Cordis traceable 代理中访问嵌套认证服务时，缺少对应注入上下文。
