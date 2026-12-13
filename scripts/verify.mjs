@@ -861,9 +861,9 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
   }
   ok(/\.scl-footerSlot\{[^}]*width:auto/.test(clientSource), ".scl-footerSlot 使用 width:auto 自适应宽度");
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-  // 仅针对稳定版维护；rc5 是当前兼容基线，不再声明预发布版兼容。
-  eq(manifest.engines?.dsh, ">=0.2.2-rc.5 <0.3.0",
-    "package.json 要求 DSH 稳定版范围（rc.5 基线至 0.3.0 之前）");
+  // 0.8.5：兼容基线推进到 0.3.0-rc.1；仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
+  eq(manifest.engines?.dsh, ">=0.2.2-rc.5",
+    "package.json 仅声明 DSH 下限（0.2.2-rc.5），不设上限");
   ok(!mod.inject.includes("connection.authentication"),
     "connection.authentication 仅动态注入，不破坏 rc5 加载");
 }
@@ -1010,4 +1010,3 @@ console.log("\n[11] prepared 中间态与损坏快照的保守处理");
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
 process.exit(fail === 0 ? 0 : 1);
-
