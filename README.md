@@ -111,24 +111,38 @@
 
 ### 一键发版脚本
 
-`scripts/release.ps1` 是维护者工具（不参与插件运行，也不会被装进发行包）。`package.json` 的 `files` 包含 `lib`、`cordis.patch.yml`、`icon.svg`、`locale`、`assets`、`screenshots.json` 与两份 README。脚本按顺序做完这几件事：
+`scripts/release.ps1`（Windows）与 `scripts/release.macos.sh`（macOS）是维护者工具，不参与插件运行，也不会被装进发行包。`package.json` 的 `files` 包含 `lib`、`cordis.patch.yml`、`icon.svg`、`locale`、`assets`、`screenshots.json` 与两份 README。两个脚本按顺序做完这几件事：
 
 1. 校验 `package.json#version` 与 `lib/index.js#buildId` 一致（不一致直接报错，防止再出现"日志显示旧版本号"）；
 2. 打包出 `dsh-session-cleaner-<版本>.zip` 并打印 SHA256；
-3. 覆盖同步到 `~/.dsh/profiles/desktop/` 下的 `local\` 与 `node_modules\` 两处；
+3. 覆盖同步到 `~/.dsh/profiles/desktop/` 下的 `local/` 与 `node_modules/` 两处；
 4. `git commit` → 打 `v<版本>` 标签 → 推送 main 与标签；
 5. 更新仓库 About（取 `package.json#about`，缺省回退 `description`；超过 GitHub 的 350 字符会直接报错）；
 6. 创建 Release（标题统一为 `dsh-session-cleaner v<版本>`）并上传 zip。
 
+Windows（PowerShell）：
+
 ```powershell
-# 先干跑看一遍将要做的事（不改任何东西）
+# 先干跑看一遍将要做的事（不改 profile、Git 或远端；会生成本地 zip）
 pwsh -NoProfile -File scripts/release.ps1 -DryRun
 
 # 正式发版
 pwsh -NoProfile -File scripts/release.ps1
 ```
 
-参数：`-SkipGit`、`-SkipSync`、`-SkipAbout`、`-SkipRelease` 可分别跳过某一步；`-Proxy ''` 关闭代理（默认走 `http://127.0.0.1:7890`）；`-Token` 或环境变量 `GH_TOKEN` 指定令牌，都没有时脚本会尝试读取 Windows 凭据管理器里 `git:https://github.com` 的令牌（只放环境变量，不打印、不进命令行历史），仍取不到则跳过 Release 创建并提示手工上传。
+macOS：
+
+```bash
+# 先干跑看一遍将要做的事（不改 profile、Git 或远端；会生成本地 zip）
+bash scripts/release.macos.sh --dry-run
+
+# 正式发版
+bash scripts/release.macos.sh
+```
+
+Windows 参数：`-SkipGit`、`-SkipSync`、`-SkipAbout`、`-SkipRelease` 可分别跳过某一步；`-Proxy ''` 关闭代理（默认走 `http://127.0.0.1:7890`）；`-Token` 或环境变量 `GH_TOKEN` 指定令牌，都没有时脚本会尝试读取 Windows 凭据管理器里 `git:https://github.com` 的令牌（只放环境变量，不打印、不进命令行历史），仍取不到则跳过 About/Release 并提示手工上传。
+
+macOS 参数：`--dry-run`、`--skip-git`、`--skip-sync`、`--skip-about`、`--skip-release` 可分别跳过对应步骤；`--proxy URL` 指定 GitHub API 代理（默认直连，遵循 `curl` 的环境代理）；`--dsh-home DIR` 指定 DSH 主目录（默认 `${DSH_HOME:-~/.dsh}`）。git 推送使用现有 remote（SSH 即可）；About/Release 两步需要已登录的 `gh`，或 `GH_TOKEN`/`GITHUB_TOKEN`，或 macOS Keychain 中保存的 GitHub HTTPS 凭据；只有 SSH 密钥时会跳过这两步并提示手工操作。
 
 ### 改完代码先跑一遍验证台
 
@@ -159,6 +173,7 @@ node scripts/verify-client-behavior.mjs
 - **修复 v4 header 的 origin 兼容**：`origin` 校验由仅接受 `subagent` 扩展为接受 `subagent` / `side` / `rewind`，与 DSH 0.3.0 的 `SessionOrigin` 对齐。此前 `side` / `rewind` 会话会在工件定位阶段报“会话工件 v4 header 校验失败”，无法删除；未知 origin 仍会被拒绝。
 - **验证脚本跨平台**：`verify.mjs` 与 `verify-safety.mjs` 的 fixture 改为按当前平台选择绝对 cwd，不再写死 Windows 盘符路径；新增 `side` / `rewind` header 解析以及删除/恢复回归用例。
 - **验证**：全量自动化回归通过（含新增的 `side` / `rewind` 解析与删除/恢复用例）。
+- **维护**：新增 `scripts/release.macos.sh`，在 macOS 上执行同一套发版流程（版本校验、zip、profile 同步、git 标签/推送；About/Release 需要 `gh` 登录或 `GH_TOKEN`，仅 SSH 密钥时会跳过这两步并提示）。
 - **其余不变**：删除/恢复/彻底删除、回收站数据与 HTTP API 均未变；`engines.dsh` 仍只声明下限 `>=0.2.2-rc.5`。
 
 ### 0.8.5（兼容基线推进到 DSH 0.3.0-rc.1）

@@ -113,24 +113,38 @@ Key points:
 
 ### One-command release script
 
-`scripts/release.ps1` is a maintainer tool (it does not take part in the plugin's runtime and is not packed into the release). `package.json`'s `files` includes `lib`, `cordis.patch.yml`, `icon.svg`, `locale`, `assets`, `screenshots.json` and both READMEs. It does these steps in order:
+`scripts/release.ps1` (Windows) and `scripts/release.macos.sh` (macOS) are maintainer tools; they do not take part in the plugin's runtime and are not packed into the release. `package.json`'s `files` includes `lib`, `cordis.patch.yml`, `icon.svg`, `locale`, `assets`, `screenshots.json` and both READMEs. Both scripts do these steps in order:
 
 1. Verify that `package.json#version` and `lib/index.js#buildId` agree (it aborts otherwise, to prevent the "log shows the old version" problem again)
 2. Build `dsh-session-cleaner-<version>.zip` and print its SHA256
-3. Overwrite both directories under `~/.dsh/profiles/desktop/` (`local\` and `node_modules\`)
+3. Overwrite both directories under `~/.dsh/profiles/desktop/` (`local/` and `node_modules/`)
 4. `git commit` → tag `v<version>` → push `main` and the tag
 5. Update the repository About (from `package.json#about`, falling back to `description`; aborts if it exceeds GitHub's 350-character limit)
 6. Create the Release (title always `dsh-session-cleaner v<version>`) and upload the zip
 
+Windows (PowerShell):
+
 ```powershell
-# Dry run first: only prints what it would do, changes nothing
+# Dry run first: shows the plan and builds the local zip, but changes no profile, Git state or remote
 pwsh -NoProfile -File scripts/release.ps1 -DryRun
 
 # Real release
 pwsh -NoProfile -File scripts/release.ps1
 ```
 
-Flags: `-SkipGit`, `-SkipSync`, `-SkipAbout`, `-SkipRelease` skip individual steps; `-Proxy ''` disables the proxy (default `http://127.0.0.1:7890`); `-Token` or the `GH_TOKEN` environment variable supplies a token — otherwise the script tries the `git:https://github.com` credential in Windows Credential Manager (kept in a process environment variable only: never printed, never in shell history). If no token is found it skips the Release and prints the manual upload hint.
+macOS:
+
+```bash
+# Dry run first: shows the plan and builds the local zip, but changes no profile, Git state or remote
+bash scripts/release.macos.sh --dry-run
+
+# Real release
+bash scripts/release.macos.sh
+```
+
+Windows flags: `-SkipGit`, `-SkipSync`, `-SkipAbout`, `-SkipRelease` skip individual steps; `-Proxy ''` disables the proxy (default `http://127.0.0.1:7890`); `-Token` or the `GH_TOKEN` environment variable supplies a token — otherwise the script tries the `git:https://github.com` credential in Windows Credential Manager (kept in a process environment variable only: never printed, never in shell history). If no token is found it skips About/Release and prints the manual upload hint.
+
+macOS flags: `--dry-run`, `--skip-git`, `--skip-sync`, `--skip-about`, `--skip-release` skip individual steps; `--proxy URL` sets an HTTP(S) proxy for GitHub API calls (direct by default, following curl's environment proxy); `--dsh-home DIR` sets the DSH home (default `${DSH_HOME:-~/.dsh}`). Git pushes use the existing remote (SSH is enough); About/Release need a signed-in `gh`, or `GH_TOKEN`/`GITHUB_TOKEN`, or a GitHub HTTPS credential in macOS Keychain. With only an SSH key those two steps are skipped with manual instructions.
 
 ### Run the verification harness before releasing
 
@@ -161,6 +175,7 @@ node scripts/verify-client-behavior.mjs
 - **Fixed v4 header `origin` compatibility:** the `origin` check now accepts `subagent` / `side` / `rewind`, matching DSH 0.3.0's `SessionOrigin`. Previously `side` / `rewind` sessions failed in artifact discovery with "会话工件 v4 header 校验失败" and could not be deleted; unknown origins are still refused.
 - **Cross-platform verification scripts:** fixtures in `verify.mjs` and `verify-safety.mjs` now choose an absolute `cwd` for the current platform instead of hard-coding a Windows drive path; added header-parsing and delete/restore regression cases for `side` / `rewind`.
 - **Verification:** the full automated regression suite passes, including the new `side` / `rewind` parsing and delete/restore cases.
+- **Maintenance:** added `scripts/release.macos.sh`, which runs the same release flow on macOS (version check, zip, profile sync, git tag/push; About/Release need a signed-in `gh` or `GH_TOKEN`, and are skipped with instructions when only an SSH key is available).
 - **Everything else unchanged:** delete/restore/purge, recycle-bin data and the HTTP API are untouched; `engines.dsh` still declares only the lower bound `>=0.2.2-rc.5`.
 
 ### 0.8.5 (advance the compatibility baseline to DSH 0.3.0-rc.1)

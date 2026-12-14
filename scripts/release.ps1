@@ -298,7 +298,7 @@ if ($SkipRelease) {
         '已装用户直接覆盖两处插件目录即可（详见 README「开发与同步」）。'
         ''
         '### 本次更新'
-        '修复 v4 会话头 `origin` 兼容（支持 `side` / `rewind`），并让验证脚本在 Windows 与 macOS 上按当前平台选择绝对 cwd；详见 README「更新记录」。'
+        '修复 v4 会话头 `origin` 兼容（支持 `side` / `rewind`），并让验证脚本在 Windows 与 macOS 上按当前平台选择绝对 cwd；新增 macOS 发版脚本 `scripts/release.macos.sh`；详见 README「更新记录」。'
         ''
         '### 兼容口径'
         '当前兼容基线为 `0.3.0-rc.2`，版本仅声明下限 `>=0.2.2-rc.5`，不设上限（fail-closed：更新的大版本上最坏是功能降级或拒绝操作，不会产生误删）；alpha 版未做完整兼容性测试，不承诺支持。'
