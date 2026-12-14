@@ -23,12 +23,15 @@ const SID = "session-11111111-2222-3333-4444-555555555555";
 const ANCHOR = "session-99999999-8888-7777-6666-555555555555";
 const PROJ = "--F-work-demo--";
 const OTHER = "--F-other--";
+// 测试 fixture 的 cwd 必须是当前平台的绝对路径；插件按宿主 v4 规则校验。
+const WORK_CWD = process.platform === "win32" ? "F:\\work\\demo" : "/tmp/dsh-work-demo";
+const OTHER_CWD = process.platform === "win32" ? "F:\\other" : "/tmp/dsh-other-demo";
 
 // DSH 0.2.2-rc.1 起定时任务的归属写在 target.sessionId，顶层不再带 sessionId；
 // 更早写入的行仍可能只有顶层 sessionId，插件两种情况都要认。
 const ownedBy = (entry, sessionId) => entry?.target?.sessionId === sessionId || entry?.sessionId === sessionId;
 
-const v4Header = (id, cwd = "F:\\work\\demo", extra = {}) => ({
+const v4Header = (id, cwd = WORK_CWD, extra = {}) => ({
   type: "session",
   version: 4,
   id,
@@ -58,7 +61,7 @@ async function makeHome() {
   ];
   await writeV4Session(home, PROJ, SID, events[0], events.slice(1));
   await writeV4Session(home, PROJ, ANCHOR, v4Header(ANCHOR));
-  const row = JSON.stringify({ version: 7, record: { identity: { formatVersion: 4, createdAt: 1, cwd: "F:\\work\\demo", isSeeded: false }, rows: { title: { ver: 1, seq: 3, val: "室分方案" } } } });
+  const row = JSON.stringify({ version: 7, record: { identity: { formatVersion: 4, createdAt: 1, cwd: WORK_CWD, isSeeded: false }, rows: { title: { ver: 1, seq: 3, val: "室分方案" } } } });
   await writeFile(join(home, "storages", "session_projcache", "sessions", `${SID}.json`), row);
   await writeFile(join(home, "storages", "session_projcache", "sessions", `${SID}.json.bak.202601011200`), row);
   await writeFile(join(home, "storages", "session_projcache", "sessions", `${ANCHOR}.json`), row);
@@ -73,7 +76,7 @@ function makeHost(home, opts = {}) {
   const slots = [ANCHOR + "-prev", SID, ANCHOR];
   const ws = {
     id: "ws-1",
-    path: "F:\\work\\demo",
+    path: WORK_CWD,
     get sessionIds() { return [...slots]; },
     async attachSession(id) { if (!slots.includes(id)) slots.unshift(id); },
     async detachSession(id) { const i = slots.indexOf(id); if (i !== -1) slots.splice(i, 1); },
@@ -283,6 +286,26 @@ eq(mod.encodeSessionSegment("a b"), "a~0020b", "空格不在宿主安全字符�
   await rm(home, { recursive: true, force: true });
 }
 
+console.log("\n[1b] v4 header origin 校验");
+{
+  const dir = await mkdtemp(join(tmpdir(), "dsh-header-"));
+  try {
+    for (const origin of ["side", "rewind"]) {
+      const file = join(dir, `${origin}.jsonl`);
+      await writeFile(file, JSON.stringify(v4Header(SID, WORK_CWD, { origin })) + "\n");
+      const header = await mod.readSessionHeader(file);
+      eq(header.origin, origin, `v4 header 接受 origin=${origin}`);
+    }
+    const unknown = join(dir, "unknown.jsonl");
+    await writeFile(unknown, JSON.stringify(v4Header(SID, WORK_CWD, { origin: "unknown" })) + "\n");
+    let threw = false;
+    try { await mod.readSessionHeader(unknown); } catch { threw = true; }
+    ok(threw, "v4 header 仍拒绝未知 origin");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 // ───────────────────────── 2. 删除 → 恢复 全链路 ─────────────────────────
 
 console.log("\n[2] 移入回收站 / 恢复");
@@ -348,6 +371,29 @@ console.log("\n[2] 移入回收站 / 恢复");
   await rm(home, { recursive: true, force: true });
 }
 
+// ───────────────────────── 2b. side / rewind 会话 ─────────────────────────
+
+console.log("\n[2b] side / rewind 会话删除与恢复");
+for (const origin of ["side", "rewind"]) {
+  const { home } = await makeHome();
+  const id = origin === "side" ? "session-side-0001" : "session-rewind-0001";
+  await writeV4Session(home, PROJ, id, v4Header(id, WORK_CWD, { origin }));
+  const host = makeHost(home);
+  host.slots.push(id);
+  mod.apply(host.ctx);
+
+  const trashed = await call(host, "POST", "/trash", { sessionId: id });
+  eq(trashed.status, 200, `origin=${origin} 会话移入回收站 → 200`);
+  ok(existsSync(join(home, "dsh-session-cleaner", "trash", "items", id)), `origin=${origin} 会话目录进入回收站`);
+
+  const restored = await call(host, "POST", "/trash/restore", { sessionId: id });
+  eq(restored.status, 200, `origin=${origin} 会话恢复 → 200`);
+  ok(existsSync(join(home, "sessions", PROJ, id)), `origin=${origin} 会话目录回到原位`);
+  ok(restored.body.result.attached === true, `origin=${origin} 会话重新挂回工作区`);
+
+  await rm(home, { recursive: true, force: true });
+}
+
 // ───────────────────────── 3. 彻底删除 ─────────────────────────
 
 console.log("\n[3] 彻底删除（含定时任务与空工程目录）");
@@ -355,7 +401,7 @@ console.log("\n[3] 彻底删除（含定时任务与空工程目录）");
   const { home } = await makeHome();
   // 单独一个只放着 SID2 的工程目录，用来验证"删空了就连目录一起删"
   const SID2 = "session-solo-0000";
-  await writeV4Session(home, OTHER, SID2, v4Header(SID2, "F:\\other"));
+  await writeV4Session(home, OTHER, SID2, v4Header(SID2, OTHER_CWD));
   const host = makeHost(home);
   mod.apply(host.ctx);
   await call(host, "POST", "/trash", { sessionId: SID });
@@ -439,7 +485,7 @@ console.log("\n[4b] 子会话（subagent）随父会话一起走");
   const GRAND = "session-grand-0003";
   const { home, row } = await makeHome();
   const mk = async (id, parent, depth = 1) => {
-    const header = v4Header(id, "F:\\work\\demo", parent
+    const header = v4Header(id, WORK_CWD, parent
       ? { parentSession: parent, origin: "subagent", delegationDepth: depth }
       : {});
     await writeV4Session(home, PROJ, id, header);
@@ -481,7 +527,7 @@ console.log("\n[4b] 子会话（subagent）随父会话一起走");
   // 子会话单独造（父会话已由 makeHome 建好）
   const mkChild = async (id, parent, depth = 1) => {
     await writeV4Session(h5.home, PROJ, id,
-      v4Header(id, "F:\\work\\demo", { parentSession: parent, origin: "subagent", delegationDepth: depth }));
+      v4Header(id, WORK_CWD, { parentSession: parent, origin: "subagent", delegationDepth: depth }));
     await writeFile(join(h5.home, "storages", "session_projcache", "sessions", `${id}.json`), row);
   };
   await mkChild(CHILD1, SID);
@@ -507,7 +553,7 @@ console.log("\n[4b] 子会话（subagent）随父会话一起走");
   const h6 = await makeHome();
   const mkChild6 = async (id, parent) => {
     await writeV4Session(h6.home, PROJ, id,
-      v4Header(id, "F:\\work\\demo", { parentSession: parent, origin: "subagent", delegationDepth: 1 }));
+      v4Header(id, WORK_CWD, { parentSession: parent, origin: "subagent", delegationDepth: 1 }));
     await writeFile(join(h6.home, "storages", "session_projcache", "sessions", `${id}.json`), row);
   };
   await mkChild6(CHILD1, SID);
@@ -574,7 +620,7 @@ console.log("\n[5] 边界与错误路径");
 {
   // 重复目录
   const { home } = await makeHome();
-  await writeV4Session(home, OTHER, SID, v4Header(SID, "F:\\other"));
+  await writeV4Session(home, OTHER, SID, v4Header(SID, OTHER_CWD));
   const host = makeHost(home);
   mod.apply(host.ctx);
   const dup = await call(host, "POST", "/trash", { sessionId: SID });
@@ -861,7 +907,7 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
   }
   ok(/\.scl-footerSlot\{[^}]*width:auto/.test(clientSource), ".scl-footerSlot 使用 width:auto 自适应宽度");
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-  // 0.8.5：兼容基线推进到 0.3.0-rc.1；仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
+  // 0.8.6：兼容基线推进到 0.3.0-rc.2；仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
   eq(manifest.engines?.dsh, ">=0.2.2-rc.5",
     "package.json 仅声明 DSH 下限（0.2.2-rc.5），不设上限");
   ok(!mod.inject.includes("connection.authentication"),

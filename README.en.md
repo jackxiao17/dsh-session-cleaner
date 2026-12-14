@@ -4,7 +4,7 @@
 
 A DSH (DeepSeek Harness) desktop plugin that puts a **"DSH Session Cleaner"** into the app: every session's `···` menu gets a red **Delete** item (currently before "Archive") that moves the session into a recycle bin, and the sidebar footer gets a **Session Recycle Bin** entry with search, restore and permanent deletion.
 
-Version 0.8.5 keeps the safety-first policy, with `0.3.0-rc.1` as the current compatibility baseline (only a lower bound `>=0.2.2-rc.5` is declared; the `0.2.2-rc.5` baseline stays supported): ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been fully compatibility-tested and are not promised support; no upper bound is declared for the version range.**
+Version 0.8.6 keeps the safety-first policy, with `0.3.0-rc.2` as the current compatibility baseline (only a lower bound `>=0.2.2-rc.5` is declared; the `0.2.2-rc.5` baseline stays supported): ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been fully compatibility-tested and are not promised support; no upper bound is declared for the version range.**
 
 ## Screenshots
 
@@ -40,10 +40,10 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 
 ## Compatibility
 
-- **Maintenance policy:** `0.3.0-rc.1` is the current compatibility baseline (verified item by item against a live install); only a lower bound `>=0.2.2-rc.5` is declared, with no upper limit. The `0.2.2-rc.5` baseline stays supported and the 0.3.x prerelease line is verified; the fail-closed design covers future majors. **Alpha builds have not been fully compatibility-tested and are not promised support.**
+- **Maintenance policy:** `0.3.0-rc.2` is the current compatibility baseline (interfaces re-checked at runtime); only a lower bound `>=0.2.2-rc.5` is declared, with no upper limit. The `0.2.2-rc.5` baseline stays supported and the 0.3.x prerelease line is verified; the fail-closed design covers future majors. **Alpha builds have not been fully compatibility-tested and are not promised support.**
 - **Supported:** the default JSONL Session backend and default sessions root; projection caches use the default JSON storage layout. Subagent trees are handled together.
 - **Fail-closed:** ordinary deletion asks for confirmation when a session is live. Force deletion returns `409` if an active job or terminal remains, or if no official disposal handle is available. SQLite, an unknown Session backend, or a custom sessions root is refused too.
-- **Node.js:** `>=24.9.0`, covering the runtime Node requirement of the `0.3.0-rc.1` baseline.
+- **Node.js:** `>=24.9.0` (keeps the `0.2.2-rc.5` baseline supported; DSH 0.3.0-rc.2 itself requires Node `^24.22.3 || >=26.13.1`, enforced by the host).
 - **Verification status:** automated commands are listed below; real-machine platforms, coverage and results are recorded in the corresponding release notes.
 - **DSH versions before `0.2.2-rc.5` are not supported (the lower bound refuses to load on them); no upper bound is declared** — the plugin is fail-closed, so on a newer major host the worst case is degraded or refused operations, never a false success. After a major DSH upgrade, upgrade the plugin first if the menu disappears or an action reports an error; recycle-bin data remains under `~/.dsh/dsh-session-cleaner/trash/`.
 
@@ -155,6 +155,14 @@ node scripts/verify-client-behavior.mjs
 
 ## Changelog
 
+### 0.8.6 (DSH 0.3.0-rc.2 re-check, side/rewind sessions and cross-platform tests)
+
+- **Baseline advanced to DSH 0.3.0-rc.2:** the upstream rc.1 → rc.2 upgrade item concerns Computer Use only; after re-checking Host services, events, client slots, ui-primitives exports, Session v4 and the projection-cache layout, delete/restore needs no further change.
+- **Fixed v4 header `origin` compatibility:** the `origin` check now accepts `subagent` / `side` / `rewind`, matching DSH 0.3.0's `SessionOrigin`. Previously `side` / `rewind` sessions failed in artifact discovery with "会话工件 v4 header 校验失败" and could not be deleted; unknown origins are still refused.
+- **Cross-platform verification scripts:** fixtures in `verify.mjs` and `verify-safety.mjs` now choose an absolute `cwd` for the current platform instead of hard-coding a Windows drive path; added header-parsing and delete/restore regression cases for `side` / `rewind`.
+- **Verification:** the full automated regression suite passes, including the new `side` / `rewind` parsing and delete/restore cases.
+- **Everything else unchanged:** delete/restore/purge, recycle-bin data and the HTTP API are untouched; `engines.dsh` still declares only the lower bound `>=0.2.2-rc.5`.
+
 ### 0.8.5 (advance the compatibility baseline to DSH 0.3.0-rc.1)
 
 - **Baseline updated:** every surface re-verified item by item against a live `0.3.0-rc.1` install — Host services (webServer / workspaceRegistry / sessions / agents / sessionPersistence / schedule / subagents / terminals / jobs / storageDomain / dshHomePath / connection), events (agent/disposed, session/disposed), client slots (shell.overlay, sidebar.footer.action, sidebar.workspaces.session.menu.item) and the ui-primitives component exports all line up; the session log format is still v4 and the `session_projcache/sessions` storage layout is unchanged.
@@ -167,7 +175,7 @@ node scripts/verify-client-behavior.mjs
 
 - **Fixed dark-mode color stepping:** the recycle-bin/detail/confirm dialog panel used `--dsw-alias-bg-overlay` (dark = 700 mid-gray), which reads washed-out and "patch-like" against the app's near-black base; controls used `--dsw-alias-bg-base` (dark = 950), a second step inside the dialog.
 - **Layer-scale tokens:** the panel now uses `--dsw-alias-bg-layer-2` (dark = 850, same family as app surfaces; light = 00, a pure-white dialog), controls now use `--dsw-alias-bg-layer-3` (dark = 800, matching DSH content-page card tiers; light = 00, unchanged), with a layer-2 fallback background on `.scl-panel`.
-- **No functional change:** only palette colors and one CSS fallback; delete/restore/purge logic, the HTTP API and locales are untouched. Client regression (layout/behavior/compat) passes; the full suite runs on the office PC as part of the release flow.
+- **No functional change:** only palette colors and one CSS fallback; delete/restore/purge logic, the HTTP API and locales are untouched. Client regression (layout/behavior/compat) passes; the full suite runs as part of the release flow.
 
 ### 0.8.3 (fix alpha.2 Connection dynamic injection)
 

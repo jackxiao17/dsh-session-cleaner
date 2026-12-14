@@ -15,7 +15,7 @@ const TEMP_ROOT = await mkdtemp(join(tmpdir(), "dsh-session-cleaner-safety-"));
 const SID = "session-safety-1111-2222-3333-4444-555555555555";
 const CHILD = "session-safety-child-0001";
 const PROJECT = "--F-safety-demo--";
-const CWD = "F:\\safety-demo";
+const CWD = process.platform === "win32" ? "F:\\safety-demo" : "/tmp/dsh-safety-demo";
 const ARTIFACT = "session.v4.jsonl";
 const SCHEDULE_ID = "schedule-safety-active";
 const SCHEDULE_CONFLICT_ID = "schedule-safety-conflict";

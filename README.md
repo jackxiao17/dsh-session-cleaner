@@ -4,7 +4,7 @@
 
 把「DSH 会话清理」装进 DSH 桌面版：侧栏每个会话的 `···` 菜单里多一项红色的**删除**（当前位于“归档”之前），一键移入回收站；侧栏底部有**会话回收站**入口，支持搜索、恢复与彻底删除。
 
-0.8.5 保留安全优先策略，当前兼容基线为 DSH `0.3.0-rc.1`（版本仅声明下限 `>=0.2.2-rc.5`，不设上限；0.2.2-rc.5 基线保持兼容）：普通删除只处理已经退出的**冷会话**；如果会话仍被 DSH 打开或保留在最近浏览中，会先弹出明确警告，确认后通过 DSH 官方 `AgentHandle.dispose()` 停止并关闭会话，再移入回收站。SQLite、未知后端或自定义存储根目录仍会直接拒绝。删除时会同步处理工作区记账槽位、置顶、归档标记、投影缓存行（含 `.bak` 备份）及其子代理树。恢复时逐项还原，包括侧栏原位置；活动定时任务先暂停，恢复时重新启用，只有彻底删除才会永久移除。**alpha 版未做完整兼容性测试，不承诺支持；版本范围不设上限，fail-closed 兜底。**
+0.8.6 保留安全优先策略，当前兼容基线为 DSH `0.3.0-rc.2`（版本仅声明下限 `>=0.2.2-rc.5`，不设上限；0.2.2-rc.5 基线保持兼容）：普通删除只处理已经退出的**冷会话**；如果会话仍被 DSH 打开或保留在最近浏览中，会先弹出明确警告，确认后通过 DSH 官方 `AgentHandle.dispose()` 停止并关闭会话，再移入回收站。SQLite、未知后端或自定义存储根目录仍会直接拒绝。删除时会同步处理工作区记账槽位、置顶、归档标记、投影缓存行（含 `.bak` 备份）及其子代理树。恢复时逐项还原，包括侧栏原位置；活动定时任务先暂停，恢复时重新启用，只有彻底删除才会永久移除。**alpha 版未做完整兼容性测试，不承诺支持；版本范围不设上限，fail-closed 兜底。**
 
 ## 截图
 
@@ -40,10 +40,10 @@
 
 ## 兼容性
 
-- **维护口径**：当前兼容基线为 `0.3.0-rc.1`（真机逐项验证接口面），版本仅声明下限 `>=0.2.2-rc.5`，不设上限：0.2.2-rc.5 基线保持兼容，0.3.x 预发布线已逐项验证；未来大版本由 fail-closed 设计兜底。**alpha 版未做完整兼容性测试，不承诺支持。**
+- **维护口径**：当前兼容基线为 `0.3.0-rc.2`（运行时接口逐项复核），版本仅声明下限 `>=0.2.2-rc.5`，不设上限：0.2.2-rc.5 基线保持兼容，0.3.x 预发布线已逐项验证；未来大版本由 fail-closed 设计兜底。**alpha 版未做完整兼容性测试，不承诺支持。**
 - **支持范围**：默认 JSONL Session 后端与默认 sessions root；投影缓存按默认 JSON storage 布局处理。子代理树会一并处理。
 - **安全拒绝**：普通删除遇到 live 会话会先要求确认；强制关闭后仍有活动后台任务、终端或无法获得官方销毁句柄时返回 `409`。SQLite、未知 Session 后端或自定义 sessions root 同样拒绝操作。
-- **Node.js**：`>=24.9.0`，覆盖当前兼容基线（0.3.0-rc.1）的运行时 Node 要求。
+- **Node.js**：`>=24.9.0`（保留 0.2.2-rc.5 基线兼容下限；DSH 0.3.0-rc.2 自身要求 Node `^24.22.3 || >=26.13.1`，由宿主保证）。
 - **验证状态**：自动化测试命令见下文；真机验证平台、覆盖范围和结果以对应版本的发版记录为准。
 - **DSH `0.2.2-rc.5` 之前的版本不受支持（由版本下限拒绝加载）；版本范围不设上限**——插件全链路 fail-closed：宿主更新的大版本上最坏是功能降级或拒绝操作（提示重启或升级插件），不会产生假成功。升级大版本后若出现菜单消失或操作报错，请先升级插件；回收站数据仍保存在 `~/.dsh/dsh-session-cleaner/trash/`。
 
@@ -153,6 +153,14 @@ node scripts/verify-client-behavior.mjs
 
 ## 更新记录
 
+### 0.8.6（DSH 0.3.0-rc.2 复核，修复 side/rewind 会话与跨平台测试）
+
+- **兼容基线推进到 DSH 0.3.0-rc.2**：0.3.0-rc.1 → rc.2 的上游升级项只涉及 Computer Use；复核 Host 服务、事件、客户端 slot、ui-primitives 导出、Session v4 与投影缓存布局后，删除/恢复链路无需额外改动。
+- **修复 v4 header 的 origin 兼容**：`origin` 校验由仅接受 `subagent` 扩展为接受 `subagent` / `side` / `rewind`，与 DSH 0.3.0 的 `SessionOrigin` 对齐。此前 `side` / `rewind` 会话会在工件定位阶段报“会话工件 v4 header 校验失败”，无法删除；未知 origin 仍会被拒绝。
+- **验证脚本跨平台**：`verify.mjs` 与 `verify-safety.mjs` 的 fixture 改为按当前平台选择绝对 cwd，不再写死 Windows 盘符路径；新增 `side` / `rewind` header 解析以及删除/恢复回归用例。
+- **验证**：全量自动化回归通过（含新增的 `side` / `rewind` 解析与删除/恢复用例）。
+- **其余不变**：删除/恢复/彻底删除、回收站数据与 HTTP API 均未变；`engines.dsh` 仍只声明下限 `>=0.2.2-rc.5`。
+
 ### 0.8.5（兼容基线推进到 DSH 0.3.0-rc.1）
 
 - **兼容基线更新**：按 0.3.0-rc.1 真机逐项复核——Host 服务（webServer / workspaceRegistry / sessions / agents / sessionPersistence / schedule / subagents / terminals / jobs / storageDomain / dshHomePath / connection）、事件（agent/disposed、session/disposed）、客户端 slot（shell.overlay、sidebar.footer.action、sidebar.workspaces.session.menu.item）与 ui-primitives 组件导出全部对齐；会话日志格式仍为 v4，投影缓存域 `session_projcache/sessions` 布局未变。
@@ -165,7 +173,7 @@ node scripts/verify-client-behavior.mjs
 
 - **修复深色模式跳档**：回收站/详情/确认弹窗面板原用 `--dsw-alias-bg-overlay`（深色为 700 中灰），对着 950 近黑的应用底色发亮、有"补丁感"；控件原用 `--dsw-alias-bg-base`（深色为 950 近黑），在弹窗内再跳一档。
 - **改用层色阶令牌**：面板底色改 `--dsw-alias-bg-layer-2`（深色=850，与应用表面同族；浅色=00 纯白，弹窗由浅灰升级为白底）；控件底色改 `--dsw-alias-bg-layer-3`（深色=800，与 DSH 内容页卡片同阶；浅色=00，零变化）；`.scl-panel` 类补一层 layer-2 兜底背景。
-- **零功能改动**：仅调色板取色与一行 CSS 兜底；删除/恢复/彻底删除逻辑、HTTP API、locale 均未变；客户端回归（layout/behavior/compat）全部通过，全量验证台按发版流程在办公电脑运行。
+- **零功能改动**：仅调色板取色与一行 CSS 兜底；删除/恢复/彻底删除逻辑、HTTP API、locale 均未变；客户端回归（layout/behavior/compat）全部通过，全量验证台按发版流程运行通过。
 
 ### 0.8.3（修复 alpha.2 Connection 动态注入兼容）
 
