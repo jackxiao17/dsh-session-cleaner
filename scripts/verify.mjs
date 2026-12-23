@@ -907,7 +907,7 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
   }
   ok(/\.scl-footerSlot\{[^}]*width:auto/.test(clientSource), ".scl-footerSlot 使用 width:auto 自适应宽度");
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-  // 0.8.6：兼容基线推进到 0.3.0-rc.2；仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
+  // 0.8.7：验证基线推进到 0.3.0-rc.5；engines.dsh 仍仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
   eq(manifest.engines?.dsh, ">=0.2.2-rc.5",
     "package.json 仅声明 DSH 下限（0.2.2-rc.5），不设上限");
   ok(!mod.inject.includes("connection.authentication"),

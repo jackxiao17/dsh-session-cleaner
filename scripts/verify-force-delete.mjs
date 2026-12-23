@@ -78,6 +78,23 @@ try {
     assert.equal(agentLoop.createAgent, original);
   });
 
+  await test('captures createFromData handles used by session forks', async () => {
+    const forked = { agent: { id: 'forked' }, dispose: async () => {} };
+    const originalCreateFromData = async () => forked;
+    const agentLoop = {
+      createAgent: async () => ({ agent: { id: 'created' }, dispose: async () => {} }),
+      resume: async () => ({ agent: { id: 'resumed' }, dispose: async () => {} }),
+      createFromData: originalCreateFromData
+    };
+    const capture = createAgentHandleCapture();
+    const restore = capture.install(agentLoop);
+    assert.equal(await agentLoop.createFromData({}, { id: 'forked' }, { mode: 'create' }), forked);
+    assert.equal(capture.handles.get('forked'), forked);
+    restore();
+    assert.equal(agentLoop.createFromData, originalCreateFromData);
+    assert.equal(capture.handles.size, 0);
+  });
+
   await test('cold sessions need no handle and are skipped', async () => {
     const capture = createAgentHandleCapture();
     const result = await disposeLiveSessionsForTrash(['cold'], {

@@ -365,7 +365,8 @@ function makeHost(fixture, options = {}) {
   };
   const agentLoop = {
     async createAgent({ sessionId }) { return createCapturedHandle(sessionId); },
-    async resume({ resumeSessionId }) { return createCapturedHandle(resumeSessionId); }
+    async resume({ resumeSessionId }) { return createCapturedHandle(resumeSessionId); },
+    async createFromData(_ownerCtx, data) { return createCapturedHandle(data.id); }
   };
   const subagents = options.noSubagents ? undefined : {
     async listDescendants(id) {
@@ -605,6 +606,23 @@ try {
     assert.equal(existsSync(sessionDir(fixture, SID)), false);
     assert.equal(existsSync(itemPath(fixture, SID)), true);
     assert.equal(existsSync(metaPath(fixture, SID)), true);
+  }));
+
+  await test("Fork（createFromData）的 live 会话可通过官方句柄强制删除", () => scenario({}, async (fixture, host) => {
+    const forkId = "session-safety-fork-0001";
+    await fixture.createSession(forkId);
+    const handle = await host.agentLoop.createFromData({}, { id: forkId }, { mode: "create" });
+    assert.equal(handle.agent, host.liveAgents.get(forkId));
+    const ordinary = await call(host, "POST", "/trash", { sessionId: forkId });
+    assert.equal(ordinary.status, 409);
+    assert.equal(ordinary.body.forceAvailable, true, "Fork 的官方句柄应被捕获并允许确认强制删除");
+    const forced = await call(host, "POST", "/trash", { sessionId: forkId, force: true });
+    assert.equal(forced.status, 200, `Fork force trash 应成功，实际 ${forced.status}: ${JSON.stringify(forced.body)}`);
+    assert.equal(forced.body.result.trashed, true);
+    assert.deepEqual(host.calls.forceDispose, [forkId]);
+    assert.equal(host.liveAgents.has(forkId), false);
+    assert.equal(existsSync(sessionDir(fixture, forkId)), false);
+    assert.equal(existsSync(itemPath(fixture, forkId)), true);
   }));
 
   await test("自然关闭事件会释放已捕获句柄，旧句柄不能用于强制删除", () => scenario({}, async (fixture, host) => {

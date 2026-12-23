@@ -4,7 +4,7 @@
 
 A DSH (DeepSeek Harness) desktop plugin that puts a **"DSH Session Cleaner"** into the app: every session's `···` menu gets a red **Delete** item (currently before "Archive") that moves the session into a recycle bin, and the sidebar footer gets a **Session Recycle Bin** entry with search, restore and permanent deletion.
 
-Version 0.8.6 keeps the safety-first policy, with `0.3.0-rc.2` as the current compatibility baseline (only a lower bound `>=0.2.2-rc.5` is declared; the `0.2.2-rc.5` baseline stays supported): ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been fully compatibility-tested and are not promised support; no upper bound is declared for the version range.**
+Version 0.8.7 keeps the safety-first policy, with `0.3.0-rc.5` as the current verification baseline (interfaces re-checked on that host); `engines.dsh` only declares a load-range lower bound `>=0.2.2-rc.5`, with no upper bound, and the verification baseline is not a minimum version: ordinary deletion handles only **cold sessions**. If DSH still keeps a session open or in recent views, the plugin shows an explicit warning and, after confirmation, closes it through DSH's official `AgentHandle.dispose()` before moving it to the recycle bin. SQLite, unknown backends and custom storage roots are still refused. Deletion cleans the workspace accounting slot, pin, archive flag and projection-cache row (including `.bak` copies), together with its subagent tree. Restore puts those back, including the original sidebar position. Active schedules are paused on delete and re-enabled on restore; only permanent delete removes them. **Alpha builds have not been fully compatibility-tested and are not promised support; no upper bound is declared for the version range.**
 
 ## Screenshots
 
@@ -40,17 +40,17 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 
 ## Compatibility
 
-- **Maintenance policy:** `0.3.0-rc.2` is the current compatibility baseline (interfaces re-checked at runtime); only a lower bound `>=0.2.2-rc.5` is declared, with no upper limit. The `0.2.2-rc.5` baseline stays supported and the 0.3.x prerelease line is verified; the fail-closed design covers future majors. **Alpha builds have not been fully compatibility-tested and are not promised support.**
+- **Version terminology:** `engines.dsh` is the load-range check (`>=0.2.2-rc.5`, no upper bound). The **verification baseline** is the DSH version whose interfaces were actually re-checked for this release: `0.3.0-rc.5`. It is **not** a minimum supported version. The `0.2.2-rc.5` compatibility floor remains, the 0.3.x prerelease line has been verified through rc.5, and the fail-closed design covers future majors. **Alpha builds have not been fully compatibility-tested and are not promised support.**
 - **Supported:** the default JSONL Session backend and default sessions root; projection caches use the default JSON storage layout. Subagent trees are handled together.
 - **Fail-closed:** ordinary deletion asks for confirmation when a session is live. Force deletion returns `409` if an active job or terminal remains, or if no official disposal handle is available. SQLite, an unknown Session backend, or a custom sessions root is refused too.
-- **Node.js:** `>=24.9.0` (keeps the `0.2.2-rc.5` baseline supported; DSH 0.3.0-rc.2 itself requires Node `^24.22.3 || >=26.13.1`, enforced by the host).
+- **Node.js:** `>=24.9.0` (keeps the lower compatibility floor for older hosts; DSH 0.3.0-rc.5 itself requires Node `^24.22.3 || >=26.13.1`, enforced by the host).
 - **Verification status:** automated commands are listed below; real-machine platforms, coverage and results are recorded in the corresponding release notes.
 - **DSH versions before `0.2.2-rc.5` are not supported (the lower bound refuses to load on them); no upper bound is declared** — the plugin is fail-closed, so on a newer major host the worst case is degraded or refused operations, never a false success. After a major DSH upgrade, upgrade the plugin first if the menu disappears or an action reports an error; recycle-bin data remains under `~/.dsh/dsh-session-cleaner/trash/`.
 
 ## Usage
 
 1. Session `···` → **Delete**: a cold session moves straight into the recycle bin, with a “✓ session moved to the recycle bin” toast.
-2. Open/recently viewed sessions: ordinary deletion shows a second warning. After “Force delete” is confirmed, the plugin stops and closes the session through DSH's official handle before moving it to the bin. This may interrupt the current answer. If no official handle was captured, the plugin asks you to fully restart DSH and retry; config-driven Agents do not support force deletion.
+2. Open/recently viewed sessions: ordinary deletion shows a second warning. After “Force delete” is confirmed, the plugin stops and closes the session through DSH's official handle before moving it to the bin. This may interrupt the current answer. Forked sessions are covered too. If no official handle was captured, the plugin asks you to fully restart DSH and retry; Agents registered directly through unsupported entry points do not support force deletion.
 3. **Session recycle bin** (sidebar footer button):
    - Search: the title filters live; tick "search body" to match your questions and the assistant's replies
    - Workspace filter, sorting by deletion time / title / size / turns (both directions)
@@ -78,7 +78,7 @@ Grab the latest archive from the [Releases page](https://github.com/jackxiao17/d
 - The bin occupies disk space (the panel shows the total) and is capped by the 30-day retention.
 - **Live sessions require confirmation:** ordinary deletion never tears down a live Agent directly. Force deletion requires an official `AgentHandle`, closes children before parents, then re-checks jobs and terminals. A missing handle, timeout or still-live registry refuses to move files. Force deletion is not transactional: if a post-close check fails, the session may already be closed but will not move to the recycle bin.
 - **Subagent safety gate:** official catalogs and `drainDescendants` are used; a still-running catalog or nonzero capacity refuses deletion. When rc5 has no `capacityOf`, the plugin instead verifies through the official live Agent/Session registries that the entire known subagent tree is empty. Non-root subagents are not force-deleted directly, avoiding damage to siblings in the same tree.
-- **Config-driven Agent limit:** Agents created directly by DSH configuration do not pass through the capturable official handle factory, so force deletion is unavailable. Ordinary cold-session deletion is unaffected.
+- **Live sessions without an official handle:** the plugin captures the official `AgentHandle` returned by `createAgent`, `resume` and `createFromData`, covering ordinary creation, resumption and Fork. Agents registered directly by other plugins outside those entry points still have no handle and must be closed or DSH restarted before deletion; ordinary cold-session deletion is unaffected.
 - **Default JSONL + default sessions root only:** SQLite, an unknown backend or a custom sessions root returns `409` instead of creating a “successful” bin entry while the real log stays untouched. Custom storage routes are outside the supported scope.
 - **Session ID scope:** recycle-bin and metadata files use the raw session id, so filesystem-safe ids such as standard `session-<uuid>` values are supported. Configured/imported ids containing Unicode, path separators or Windows-special characters are explicitly refused.
 - **Concurrency boundary:** a final cold check runs immediately before rename, but DSH exposes no public session reserve/lease API, so a very small cross-system race remains between that check and the filesystem move. Closing the session first is safest.
@@ -165,9 +165,16 @@ node scripts/verify-client-layout.mjs
 node scripts/verify-client-behavior.mjs
 ```
 
-`verify-compat.mjs` locks the version range and rc5's two-argument factory signatures. `verify.mjs` covers core delete/restore/cache/locking/reconciliation/retention paths and Client registrations. `verify-safety.mjs` covers live sessions, backends, schedules, the rc5 subagent fallback and interrupted-restore safety. `verify-force-delete.mjs` locks official-handle capture and forced teardown boundaries. `verify-client-layout.mjs` locks the sidebar footer layout. `verify-client-behavior.mjs` locks permanent-delete feedback and force-delete confirmation. Release only after all six pass.
+`verify-compat.mjs` locks the version range and verification baseline. `verify.mjs` covers core delete/restore/cache/locking/reconciliation/retention paths and Client registrations. `verify-safety.mjs` covers live sessions, backends, schedules, Fork force deletion, the old-host fallback without `capacityOf` and interrupted-restore safety. `verify-force-delete.mjs` locks official-handle capture (including `createFromData`) and forced teardown boundaries. `verify-client-layout.mjs` locks the sidebar footer layout. `verify-client-behavior.mjs` locks permanent-delete feedback and force-delete confirmation. Release only after all six pass.
 
 ## Changelog
+
+### 0.8.7 (DSH 0.3.0-rc.5 verification baseline; fix force delete for Fork sessions)
+
+- **Fixed official-handle capture for Forked sessions:** In 0.3.0, a Session Fork creates its Agent through `ctx.agents.createFromData()`. The plugin only wrapped `agentLoop.createAgent` / `resume`, so it did not record the `AgentHandle` returned by `createFromData`; a live fork was therefore reported as missing an official handle and blamed on a config-driven Agent. All three entry points are now captured; older hosts without `createFromData` still load and capture the other two. The error message no longer attributes the failure to a config-driven Agent.
+- **Verification baseline advanced to DSH 0.3.0-rc.5:** Host services, events, client slots, ui-primitives exports, Session v4 and the projection-cache layout were re-checked; rc2 → rc5 has no other interface change affecting this plugin. `engines.dsh` remains `>=0.2.2-rc.5`, with no upper bound.
+- **Version terminology clarified:** `engines.dsh` is the loadable range lower bound; the verification baseline is the host version actually re-checked item by item, not a minimum supported version.
+- **Added regressions:** `verify-force-delete.mjs` tests `createFromData` handle capture and uninstall restoration; `verify-safety.mjs` covers the live Fork → forced close → recycle-bin API path. All 413 automated checks pass.
 
 ### 0.8.6 (DSH 0.3.0-rc.2 re-check, side/rewind sessions and cross-platform tests)
 
