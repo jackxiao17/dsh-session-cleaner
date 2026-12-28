@@ -76,7 +76,9 @@ function makeHost(home, opts = {}) {
   const slots = [ANCHOR + "-prev", SID, ANCHOR];
   const ws = {
     id: "ws-1",
-    path: WORK_CWD,
+    ...(opts.workspaceV3 === true
+      ? { defaultEnvironmentId: "env-1" }
+      : { path: WORK_CWD }),
     get sessionIds() { return [...slots]; },
     async attachSession(id) { if (!slots.includes(id)) slots.unshift(id); },
     async detachSession(id) { const i = slots.indexOf(id); if (i !== -1) slots.splice(i, 1); },
@@ -89,6 +91,9 @@ function makeHost(home, opts = {}) {
   };
   const global = { archivedSessionIds: [], pinnedSessionIds: [SID] };
   const registry = {
+    ...(opts.workspaceV3 === true
+      ? { environments: { mainDirectory: (id) => id === "env-1" ? WORK_CWD : undefined } }
+      : {}),
     list: () => [ws],
     get: (id) => (id === "ws-1" ? ws : undefined),
     get archivedSessionIds() { return global.archivedSessionIds; },
@@ -368,6 +373,25 @@ console.log("\n[2] 移入回收站 / 恢复");
   ok(host.global.pinnedSessionIds.includes(SID), "置顶集合里有它");
   eq(host.global.archivedSessionIds.length, 0, "归档集合未被误加");
   ok(!existsSync(join(home, "dsh-session-cleaner", "trash", "meta", `${SID}.json`)), "快照已删除");
+  await rm(home, { recursive: true, force: true });
+}
+
+// ───────────────────────── 2a. DSH 0.4.0 workspace v3 ─────────────────────────
+
+console.log("\n[2a] DSH 0.4.0 workspace v3：Workspace.path 移除后记录默认环境主目录");
+{
+  const { home } = await makeHome();
+  const host = makeHost(home, { workspaceV3: true });
+  mod.apply(host.ctx);
+  const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+  eq(trashed.status, 200, "workspace v3 冷会话移入回收站 → 200");
+  const meta = JSON.parse(await readFile(join(home, "dsh-session-cleaner", "trash", "meta", `${SID}.json`), "utf8"));
+  eq(meta.workspaceId, "ws-1", "快照仍记录 workspaceId");
+  eq(meta.workspacePath, WORK_CWD, "快照记录默认环境主目录（不是 entity.path）");
+  const restored = await call(host, "POST", "/trash/restore", { sessionId: SID });
+  eq(restored.status, 200, "workspace v3 恢复 → 200");
+  eq(restored.body.result.attached, true, "按 workspaceId 挂回原工作区");
+  eq(restored.body.result.positionRestored, true, "恢复原工作区槽位");
   await rm(home, { recursive: true, force: true });
 }
 
@@ -907,7 +931,7 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
   }
   ok(/\.scl-footerSlot\{[^}]*width:auto/.test(clientSource), ".scl-footerSlot 使用 width:auto 自适应宽度");
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-  // 0.8.7：验证基线推进到 0.3.0-rc.5；engines.dsh 仍仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
+// 0.8.8：验证基线推进到 0.4.0-rc.1；engines.dsh 仍仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
   eq(manifest.engines?.dsh, ">=0.2.2-rc.5",
     "package.json 仅声明 DSH 下限（0.2.2-rc.5），不设上限");
   ok(!mod.inject.includes("connection.authentication"),

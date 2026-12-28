@@ -4,7 +4,7 @@
 
 把「DSH 会话清理」装进 DSH 桌面版：侧栏每个会话的 `···` 菜单里多一项红色的**删除**（当前位于“归档”之前），一键移入回收站；侧栏底部有**会话回收站**入口，支持搜索、恢复与彻底删除。
 
-0.8.7 保留安全优先策略，当前验证基线为 DSH `0.3.0-rc.5`（在该宿主上逐项复核接口）；`engines.dsh` 只声明允许加载的版本下限 `>=0.2.2-rc.5`，不设上限，验证基线不等于最低版本：普通删除只处理已经退出的**冷会话**；如果会话仍被 DSH 打开或保留在最近浏览中，会先弹出明确警告，确认后通过 DSH 官方 `AgentHandle.dispose()` 停止并关闭会话，再移入回收站。SQLite、未知后端或自定义存储根目录仍会直接拒绝。删除时会同步处理工作区记账槽位、置顶、归档标记、投影缓存行（含 `.bak` 备份）及其子代理树。恢复时逐项还原，包括侧栏原位置；活动定时任务先暂停，恢复时重新启用，只有彻底删除才会永久移除。**alpha 版未做完整兼容性测试，不承诺支持；版本范围不设上限，fail-closed 兜底。**
+0.8.8 保留安全优先策略，当前验证基线为 DSH `0.4.0-rc.1`（在该宿主上逐项复核接口）；`engines.dsh` 只声明允许加载的版本下限 `>=0.2.2-rc.5`，不设上限，验证基线不等于最低版本：普通删除只处理已经退出的**冷会话**；如果会话仍被 DSH 打开或保留在最近浏览中，会先弹出明确警告，确认后通过 DSH 官方 `AgentHandle.dispose()` 停止并关闭会话，再移入回收站。句柄捕获同时覆盖旧版 `AgentLoop` 入口与 0.4.0 的 `ctx.agents` 注册表入口（`create` / `resume` / `createFromData`）。SQLite、未知后端或自定义存储根目录仍会直接拒绝。删除时会同步处理工作区记账槽位、置顶、归档标记、投影缓存行（含 `.bak` 备份）及其子代理树。恢复时逐项还原，包括侧栏原位置；活动定时任务先暂停，恢复时重新启用，只有彻底删除才会永久移除。**alpha 版未做完整兼容性测试，不承诺支持；版本范围不设上限，fail-closed 兜底。**
 
 ## 截图
 
@@ -40,10 +40,10 @@
 
 ## 兼容性
 
-- **版本口径**：`engines.dsh` 是宿主检查的加载版本范围（当前下限 `>=0.2.2-rc.5`，不设上限）；**验证基线**是本轮逐项复核接口时使用的 DSH 版本，当前为 `0.3.0-rc.5`，它**不是**最低支持版本。0.2.2-rc.5 兼容下限仍保留，0.3.x 预发布线已复核至 rc.5；未来大版本由 fail-closed 设计兜底。**alpha 版未做完整兼容性测试，不承诺支持。**
+- **版本口径**：`engines.dsh` 是宿主检查的加载版本范围（当前下限 `>=0.2.2-rc.5`，不设上限）；**验证基线**是本轮逐项复核接口时使用的 DSH 版本，当前为 `0.4.0-rc.1`，它**不是**最低支持版本。0.2.2-rc.5 兼容下限仍保留，0.3.x 预发布线已复核至 rc.5，0.4.0 预发布线已复核至 rc.1；未来大版本由 fail-closed 设计兜底。**alpha 版未做完整兼容性测试，不承诺支持。**
 - **支持范围**：默认 JSONL Session 后端与默认 sessions root；投影缓存按默认 JSON storage 布局处理。子代理树会一并处理。
 - **安全拒绝**：普通删除遇到 live 会话会先要求确认；强制关闭后仍有活动后台任务、终端或无法获得官方销毁句柄时返回 `409`。SQLite、未知 Session 后端或自定义 sessions root 同样拒绝操作。
-- **Node.js**：`>=24.9.0`（保留更早宿主的兼容下限；DSH 0.3.0-rc.5 自身要求 Node `^24.22.3 || >=26.13.1`，由宿主保证）。
+- **Node.js**：`>=24.9.0`（保留更早宿主的兼容下限；DSH 0.4.0-rc.1 自身要求 Node `^24.22.3 || >=26.13.1`，由宿主保证）。
 - **验证状态**：自动化测试命令见下文；真机验证平台、覆盖范围和结果以对应版本的发版记录为准。
 - **DSH `0.2.2-rc.5` 之前的版本不受支持（由版本下限拒绝加载）；版本范围不设上限**——插件全链路 fail-closed：宿主更新的大版本上最坏是功能降级或拒绝操作（提示重启或升级插件），不会产生假成功。升级大版本后若出现菜单消失或操作报错，请先升级插件；回收站数据仍保存在 `~/.dsh/dsh-session-cleaner/trash/`。
 
@@ -163,9 +163,16 @@ node scripts/verify-client-layout.mjs
 node scripts/verify-client-behavior.mjs
 ```
 
-`verify-compat.mjs` 锁定版本范围与验证基线；`verify.mjs` 覆盖基础删除/恢复/缓存/并发/对账/保留期与 Client 注册；`verify-safety.mjs` 覆盖实时会话、后端、定时任务、Fork 强制删除、无 `capacityOf` 的旧宿主回落与恢复崩溃安全；`verify-force-delete.mjs` 锁定官方句柄捕获（含 `createFromData`）和强制销毁边界；`verify-client-layout.mjs` 锁定侧栏布局；`verify-client-behavior.mjs` 锁定彻底删除反馈与强制删除确认。全部通过后再发版。
+`verify-compat.mjs` 锁定版本范围与验证基线；`verify.mjs` 覆盖基础删除/恢复/缓存/并发/对账/保留期、workspace v3 主目录读取与 Client 注册；`verify-safety.mjs` 覆盖实时会话、后端、定时任务、Fork 强制删除、0.4.0 `ctx.agents` 句柄链路、无 `capacityOf` 的旧宿主回落与恢复崩溃安全；`verify-force-delete.mjs` 锁定官方句柄捕获（旧版 `AgentLoop` 的 `createAgent` / `resume` / `createFromData` 与 0.4.0 `ctx.agents` 的 `create` / `resume` / `createFromData`）和强制销毁边界；`verify-client-layout.mjs` 锁定侧栏布局；`verify-client-behavior.mjs` 锁定彻底删除反馈与强制删除确认。全部通过后再发版。
 
 ## 更新记录
+
+### 0.8.8（DSH 0.4.0-rc.1 验证基线，修复新版强制删除）
+
+- **修复 DSH 0.4.0 的强制删除句柄捕获**：新版 `AgentLoop` 不再提供 `createAgent` / `resume` / `createFromData`，`AgentHandle` 改由 `ctx.agents.create()` / `resume()` / `createFromData()` 返回。插件新增 `AgentRegistry` 捕获路径：旧宿主仍优先包装 `AgentLoop`（保持原行为），检测到新版 `AgentLoop` 形态时改为包装 `ctx.agents` 的三个创建方法。已打开会话的普通删除恢复 `forceAvailable`，确认后仍先走官方 `AgentHandle.dispose()` 再移入回收站；Fork（`createFromData`）同样覆盖。
+- **适配 workspace 存储域 v3**：`Workspace.path` 被移除后，删除快照改从 `registry.environments.mainDirectory(defaultEnvironmentId)` 记录工作区主目录；恢复时按 `workspaceId` 挂回，并保留按主目录匹配的兼容兜底。
+- **验证基线更新为 DSH 0.4.0-rc.1**：逐项核对了 `v0.4.0-alpha.1` 至 `v0.4.0-alpha.3` 的升级指南及运行中的 Host / Client 服务、事件、存储与 UI slot；Session v4、JSONL 路径、投影缓存、schedule v3、workspace 记账与客户端加载保持兼容。`engines.dsh` 仍只声明下限 `>=0.2.2-rc.5`、不设上限。
+- **回归新增**：`verify-compat.mjs` / `verify-force-delete.mjs` 覆盖 0.4.0 `ctx.agents` 句柄捕获、参数透传与卸载恢复；`verify-safety.mjs` 新增无旧 `AgentLoop` 创建方法的 `create` / `resume` / `createFromData` 强制删除链路与 workspace v3 场景；`verify.mjs` 新增 workspace v3 主目录快照用例。全量自动化测试通过。
 
 ### 0.8.7（DSH 0.3.0-rc.5 验证基线，修复 Fork 会话强制删除）
 

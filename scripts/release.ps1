@@ -298,10 +298,10 @@ if ($SkipRelease) {
         '已装用户直接覆盖两处插件目录即可（详见 README「开发与同步」）。'
         ''
         '### 本次更新'
-        '修复 Fork（会话分叉）的 live 会话强制删除：将 `createFromData` 返回的官方 `AgentHandle` 纳入捕获，并补充回归测试；验证基线更新为 DSH `0.3.0-rc.5`；详见 README「更新记录」。'
+        '修复 DSH 0.4.0-rc.1 的强制删除：新增 `ctx.agents`（`AgentRegistry`）的 `create` / `resume` / `createFromData` 官方 `AgentHandle` 捕获，保留旧版 `AgentLoop` 捕获；适配 workspace 存储域 v3 主目录；验证基线更新为 DSH `0.4.0-rc.1`，并补充回归测试；详见 README「更新记录」。'
         ''
         '### 兼容口径'
-        '当前验证基线为 DSH `0.3.0-rc.5`（逐项复核的宿主版本，不是最低版本）；`engines.dsh` 仅声明加载范围下限 `>=0.2.2-rc.5`，不设上限（fail-closed：更新的大版本上最坏是功能降级或拒绝操作，不会产生误删）；alpha 版未做完整兼容性测试，不承诺支持。'
+        '当前验证基线为 DSH `0.4.0-rc.1`（逐项复核的宿主版本，不是最低版本）；`engines.dsh` 仅声明加载范围下限 `>=0.2.2-rc.5`，不设上限（fail-closed：更新的大版本上最坏是功能降级或拒绝操作，不会产生误删）；alpha 版未做完整兼容性测试，不承诺支持。'
         ''
         '### 校验'
         "``SHA256($zipName) = $sha``"

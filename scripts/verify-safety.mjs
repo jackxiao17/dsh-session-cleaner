@@ -140,7 +140,9 @@ function makeHost(fixture, options = {}) {
 
   const workspace = {
     id: "ws-safety",
-    path: CWD,
+    ...(options.workspaceV3 === true
+      ? { defaultEnvironmentId: "env-safety" }
+      : { path: CWD }),
     get sessionIds() { return [...slots]; },
     async attachSession(id) { if (!slots.includes(id)) slots.unshift(id); },
     async detachSession(id) {
@@ -170,8 +172,11 @@ function makeHost(fixture, options = {}) {
   };
 
   const workspaceRegistry = {
+    ...(options.workspaceV3 === true
+      ? { environments: { mainDirectory: id => id === "env-safety" ? CWD : undefined } }
+      : {}),
     list: () => [workspace],
-    get: id => id === workspace.id ? workspace : undefined,
+    get: id => options.workspaceLookupMiss === true ? undefined : (id === workspace.id ? workspace : undefined),
     get archivedSessionIds() { return globalState.archivedSessionIds; },
     get pinnedSessionIds() { return globalState.pinnedSessionIds; },
     async pinSession(id) { if (!globalState.pinnedSessionIds.includes(id)) globalState.pinnedSessionIds.unshift(id); },
@@ -196,6 +201,9 @@ function makeHost(fixture, options = {}) {
   const agents = {
     get: id => liveAgents.get(id),
     list: () => [...liveAgents.values()],
+    async create(options) { return createCapturedHandle(options.sessionId); },
+    async resume(options) { return createCapturedHandle(options.resumeSessionId); },
+    async createFromData(data) { return createCapturedHandle(data.id); },
     store: {
       delete(id) {
         calls.agentStoreDelete.push(id);
@@ -363,7 +371,7 @@ function makeHost(fixture, options = {}) {
       }
     };
   };
-  const agentLoop = {
+  const agentLoop = options.legacyAgentLoop === false ? {} : {
     async createAgent({ sessionId }) { return createCapturedHandle(sessionId); },
     async resume({ resumeSessionId }) { return createCapturedHandle(resumeSessionId); },
     async createFromData(_ownerCtx, data) { return createCapturedHandle(data.id); }
@@ -403,10 +411,10 @@ function makeHost(fixture, options = {}) {
     schedule,
     sessions,
     agents,
+    agentLoop,
     jobs,
     terminals,
     sessionPersistence,
-    agentLoop,
     subagents,
     connection: {
       admit: () => options.connectionRejection === undefined ? { peer: {} } : { rejection: options.connectionRejection }
@@ -448,7 +456,9 @@ function makeHost(fixture, options = {}) {
     globalState,
     liveAgents,
     liveSessions,
+    agents,
     agentLoop,
+    workspace,
     dispose() { for (const disposer of disposers.reverse()) disposer(); }
   };
 }
@@ -472,7 +482,10 @@ function addLiveSession(host, id = SID, header = makeHeader(id)) {
 }
 
 function openCapturedSession(host, id = SID) {
-  return host.agentLoop.resume({ resumeSessionId: id });
+  if (typeof host.agentLoop?.resume === "function") {
+    return host.agentLoop.resume({ resumeSessionId: id });
+  }
+  return host.agents.resume({ resumeSessionId: id });
 }
 
 async function call(host, method, path, body) {
@@ -559,6 +572,25 @@ console.log(`dsh-session-cleaner 安全回归台（${mod.name}）`);
 
 try {
   console.log("\n[1] live Agent / live Session 必须 fail closed");
+  await test("DSH 0.4.0 workspace v3：无 Workspace.path 时从默认环境记录工作区主目录", () => scenario({ workspaceV3: true }, async (fixture, host) => {
+    assert.equal(host.workspace?.path, undefined);
+    const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+    assert.equal(trashed.status, 200, `冷会话应可删除，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+    const meta = JSON.parse(await readFile(metaPath(fixture, SID), "utf8"));
+    assert.equal(meta.workspaceId, "ws-safety");
+    assert.equal(meta.workspacePath, CWD, "应从默认环境主目录记录 workspacePath");
+    const restored = await call(host, "POST", "/trash/restore", { sessionId: SID });
+    assert.equal(restored.status, 200, `恢复应成功，实际 ${restored.status}: ${JSON.stringify(restored.body)}`);
+    assert.equal(restored.body.result.attached, true, "应按 workspaceId 挂回原工作区");
+    assert.equal(restored.body.result.positionRestored, true, "应恢复原工作区槽位");
+  }));
+  await test("DSH 0.4.0 workspace v3：workspaceId 查不到时按默认环境主目录兜底挂回", () => scenario({ workspaceV3: true, workspaceLookupMiss: true }, async (fixture, host) => {
+    const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+    assert.equal(trashed.status, 200, `冷会话应可删除，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+    const restored = await call(host, "POST", "/trash/restore", { sessionId: SID });
+    assert.equal(restored.status, 200, `恢复应成功，实际 ${restored.status}: ${JSON.stringify(restored.body)}`);
+    assert.equal(restored.body.result.attached, true, "应按主目录兜底挂回原工作区");
+  }));
   await test("live Agent：/trash 返回 409 session-active，且无任何拆除或文件副作用", () => scenario({}, async (fixture, host) => {
     addLiveAgent(host);
     addLiveSession(host);
@@ -623,6 +655,52 @@ try {
     assert.equal(host.liveAgents.has(forkId), false);
     assert.equal(existsSync(sessionDir(fixture, forkId)), false);
     assert.equal(existsSync(itemPath(fixture, forkId)), true);
+  }));
+
+  for (const [method, open] of [
+    ["create", host => host.agents.create({ sessionId: SID })],
+    ["resume", host => host.agents.resume({ resumeSessionId: SID })]
+  ]) {
+    await test(`DSH 0.4.0：ctx.agents.${method} 句柄可强制删除 live 会话`, () => scenario({ legacyAgentLoop: false }, async (fixture, host) => {
+      assert.equal(host.agentLoop.createAgent, undefined, "0.4.0 的 AgentLoop 不应再有 createAgent");
+      assert.equal(host.agentLoop.resume, undefined, "0.4.0 的 AgentLoop 不应再有 resume");
+      assert.equal(host.agentLoop.createFromData, undefined, "0.4.0 的 AgentLoop 不应再有 createFromData");
+      const handle = await open(host);
+      assert.equal(handle.agent, host.liveAgents.get(SID));
+      const ordinary = await call(host, "POST", "/trash", { sessionId: SID });
+      assert.equal(ordinary.status, 409);
+      assert.equal(ordinary.body.code, "session-active");
+      assert.equal(ordinary.body.forceAvailable, true, `ctx.agents.${method} 返回的句柄应被捕获并允许确认强制删除`);
+      assert.equal(host.calls.forceDispose.length, 0, "普通删除不应销毁 live Agent");
+      const forced = await call(host, "POST", "/trash", { sessionId: SID, force: true });
+      assert.equal(forced.status, 200, `force trash 应成功，实际 ${forced.status}: ${JSON.stringify(forced.body)}`);
+      assert.equal(forced.body.result.trashed, true);
+      assert.deepEqual(host.calls.forceDispose, [SID]);
+      assert.equal(host.liveAgents.has(SID), false);
+      assert.equal(host.liveSessions.has(SID), false);
+      assert.equal(existsSync(sessionDir(fixture, SID)), false);
+      assert.equal(existsSync(itemPath(fixture, SID)), true);
+      assert.equal(existsSync(metaPath(fixture, SID)), true);
+    }));
+  }
+
+  await test("DSH 0.4.0：ctx.agents.createFromData（Fork）句柄可强制删除", () => scenario({ legacyAgentLoop: false }, async (fixture, host) => {
+    const forkId = "session-safety-fork-registry-0001";
+    await fixture.createSession(forkId);
+    const handle = await host.agents.createFromData({ id: forkId });
+    assert.equal(handle.agent, host.liveAgents.get(forkId));
+    const ordinary = await call(host, "POST", "/trash", { sessionId: forkId });
+    assert.equal(ordinary.status, 409);
+    assert.equal(ordinary.body.code, "session-active");
+    assert.equal(ordinary.body.forceAvailable, true, "Fork 的 ctx.agents.createFromData 句柄应被捕获");
+    const forced = await call(host, "POST", "/trash", { sessionId: forkId, force: true });
+    assert.equal(forced.status, 200, `Fork force trash 应成功，实际 ${forced.status}: ${JSON.stringify(forced.body)}`);
+    assert.equal(forced.body.result.trashed, true);
+    assert.deepEqual(host.calls.forceDispose, [forkId]);
+    assert.equal(host.liveAgents.has(forkId), false);
+    assert.equal(existsSync(sessionDir(fixture, forkId)), false);
+    assert.equal(existsSync(itemPath(fixture, forkId)), true);
+    assert.equal(existsSync(metaPath(fixture, forkId)), true);
   }));
 
   await test("自然关闭事件会释放已捕获句柄，旧句柄不能用于强制删除", () => scenario({}, async (fixture, host) => {

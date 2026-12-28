@@ -95,6 +95,103 @@ try {
     assert.equal(capture.handles.size, 0);
   });
 
+  await test('captures ctx.agents create/resume/createFromData handles (DSH 0.4.0)', async () => {
+    const created = { agent: { id: 'registry-created' }, dispose: async () => {} };
+    const resumed = { agent: { id: 'registry-resumed' }, dispose: async () => {} };
+    const forked = { agent: { id: 'registry-forked' }, dispose: async () => {} };
+    const calls = [];
+    const registry = {
+      async create(options) { calls.push(['create', options]); return created; },
+      async resume(options) { calls.push(['resume', options]); return resumed; },
+      async createFromData(data, options) { calls.push(['createFromData', data, options]); return forked; }
+    };
+    const originalCreate = registry.create;
+    const originalResume = registry.resume;
+    const originalFromData = registry.createFromData;
+    const capture = createAgentHandleCapture();
+    assert.equal(typeof capture.installRegistry, 'function', 'capture must expose installRegistry');
+    const restore = capture.installRegistry(registry);
+    assert.equal(typeof restore, 'function', 'installRegistry must return a disposer');
+    const createOptions = { sessionId: 'registry-created' };
+    const resumeOptions = { resumeSessionId: 'registry-resumed' };
+    const forkData = { id: 'registry-forked' };
+    const forkOptions = { agentOptions: { provider: 'x' } };
+    assert.equal(await registry.create(createOptions), created);
+    assert.equal(await registry.resume(resumeOptions), resumed);
+    assert.equal(await registry.createFromData(forkData, forkOptions), forked);
+    assert.deepEqual(calls, [
+      ['create', createOptions],
+      ['resume', resumeOptions],
+      ['createFromData', forkData, forkOptions]
+    ]);
+    assert.equal(capture.handles.get('registry-created'), created);
+    assert.equal(capture.handles.get('registry-resumed'), resumed);
+    assert.equal(capture.handles.get('registry-forked'), forked);
+    restore();
+    assert.equal(registry.create, originalCreate);
+    assert.equal(registry.resume, originalResume);
+    assert.equal(registry.createFromData, originalFromData);
+    assert.equal(capture.handles.size, 0);
+  });
+
+  await test('registry capture restores prototype descriptors and ignores outer wrappers', async () => {
+    const handle = { agent: { id: 'registry-outer' }, dispose: async () => {} };
+    const original = async function () { return handle; };
+    class Registry {}
+    Registry.prototype.create = original;
+    Registry.prototype.resume = original;
+    Registry.prototype.createFromData = original;
+    const registry = new Registry();
+    const capture = createAgentHandleCapture();
+    const restore = capture.installRegistry(registry);
+    assert.equal(Object.hasOwn(registry, 'create'), true);
+    const innerCreate = registry.create;
+    const outerCreate = async function (...args) { return await innerCreate.apply(this, args); };
+    registry.create = outerCreate;
+    restore();
+    assert.equal(registry.create, outerCreate, 'outer wrapper must remain installed');
+    await registry.create();
+    assert.equal(capture.handles.size, 0, 'inactive wrapper must not capture handles');
+    registry.create = innerCreate;
+    restore();
+    assert.equal(Object.hasOwn(registry, 'create'), false, 'prototype method must be revealed again');
+    assert.equal(registry.create, original);
+    assert.equal(Object.hasOwn(registry, 'resume'), false);
+    assert.equal(Object.hasOwn(registry, 'createFromData'), false);
+  });
+
+  await test('traceable service proxy capture patches and fully restores the raw service instance', async () => {
+    const handle = { agent: { id: 'registry-proxy' }, dispose: async () => {} };
+    const original = async function () { return handle; };
+    class Registry {}
+    Registry.prototype.create = original;
+    Registry.prototype.resume = original;
+    Registry.prototype.createFromData = original;
+    const raw = new Registry();
+    const originalSymbol = Symbol.for('cordis.original');
+    const proxy = new Proxy(raw, {
+      get(target, prop, receiver) {
+        if (prop === originalSymbol) return target;
+        const value = Reflect.get(target, prop, target);
+        if (typeof value !== 'function') return value;
+        // Cordis wraps method reads in a shadow-call proxy, so proxy.create !== raw.create.
+        return function (...args) { return Reflect.apply(value, receiver, args); };
+      }
+    });
+    const capture = createAgentHandleCapture();
+    const restore = capture.installRegistry(proxy);
+    assert.equal(typeof restore, 'function');
+    assert.equal(Object.hasOwn(raw, 'create'), true, 'wrapper must be installed on the raw service');
+    assert.equal(await proxy.create({ sessionId: 'registry-proxy' }), handle);
+    assert.equal(capture.handles.get('registry-proxy'), handle);
+    restore();
+    assert.equal(Object.hasOwn(raw, 'create'), false, 'wrapper must be removed from the raw service');
+    assert.equal(Object.hasOwn(raw, 'resume'), false);
+    assert.equal(Object.hasOwn(raw, 'createFromData'), false);
+    assert.equal(raw.create, original);
+    assert.equal(capture.handles.size, 0);
+  });
+
   await test('cold sessions need no handle and are skipped', async () => {
     const capture = createAgentHandleCapture();
     const result = await disposeLiveSessionsForTrash(['cold'], {
