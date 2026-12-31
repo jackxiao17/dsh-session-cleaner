@@ -70,7 +70,7 @@ async function makeHome() {
 
 function makeHost(home, opts = {}) {
   const log = { warnings: [], infos: [] };
-  const call = { insertSessionBefore: [], stopSessionTasks: 0, scheduleDelete: [], scheduleEdit: [] };
+  const call = { insertSessionBefore: [], stopSessionTasks: 0, scheduleDelete: [], scheduleEdit: [], deletionReserve: [], deletionRelease: [] };
 
   // 工作区：一个工作区，槽位顺序 [A, S, B]
   const slots = [ANCHOR + "-prev", SID, ANCHOR];
@@ -186,6 +186,11 @@ function makeHost(home, opts = {}) {
   };
 
   const sessionPersistence = opts.noPersistence ? undefined : {
+    capabilities() { return { delete: true }; },
+    async reserveDeletion(id) {
+      call.deletionReserve.push(id);
+      return { async release() { call.deletionRelease.push(id); } };
+    },
     async stat(id) {
       if (typeof opts.persistenceStat === "function") return opts.persistenceStat(id, home);
       const root = join(home, "sessions");
@@ -325,6 +330,8 @@ console.log("\n[2] 移入回收站 / 恢复");
   const trashed = await call(host, "POST", "/trash", { sessionId: SID });
   eq(trashed.status, 200, "POST /trash 返回 200");
   ok(trashed.body.result.trashed === true, "标记 trashed");
+  ok(host.call.deletionReserve.includes(SID), "冷会话搬移前取得 sessionPersistence 删除锁");
+  ok(host.call.deletionRelease.includes(SID), "冷会话搬移完成后释放 sessionPersistence 删除锁");
   ok(trashed.body.result.filesMoved === true, "目录已搬入回收站");
   const itemDir = join(home, "dsh-session-cleaner", "trash", "items", SID);
   ok(existsSync(itemDir), "回收站里出现会话目录");
@@ -861,7 +868,6 @@ console.log("\n[9] 客户端 bundle（slot 注册与语言包）");
   });
   const fakeRequire = (id) => {
     if (id === "react") return stubReact;
-    if (id === "@deepseek-ai/dsh-client-ui-primitives") return new Proxy({}, { get: () => () => null });
     throw new Error("unexpected require: " + id);
   };
   globalThis.window = { __ModuleLoader__: { load: (m) => { captured = m; } } };
@@ -875,7 +881,7 @@ console.log("\n[9] 客户端 bundle（slot 注册与语言包）");
   const exportsObj = captured.factory(fakeRequire);
   ok(typeof exportsObj.apply === "function", "客户端导出 apply()");
   ok(Array.isArray(exportsObj.inject), "客户端声明了 inject 列表");
-  for (const need of ["slots", "locale", "sessions"]) {
+  for (const need of ["slots", "locale", "sessions", "theme", "contextMenus"]) {
     ok(exportsObj.inject.includes(need), `inject 声明了 ${need}`);
   }
   ok(!exportsObj.inject.includes("workspaces"), "inject 不再声明 workspaces（0.2.1-rc.3 的 workspaces 服务没有 refresh，插件也不再使用它）");
@@ -883,30 +889,53 @@ console.log("\n[9] 客户端 bundle（slot 注册与语言包）");
   const registrations = [];
   const dictionaries = [];
   const effects = [];
+  const menuRegistrations = [];
   const ctx = {
     effect: (fn, label) => { effects.push(label); const d = fn(); return d; },
     slots: {
-      inject: (name, fn) => { registrations.push({ name, items: [...fn()] }); },
+      inject: (name, fn) => {
+        const result = fn();
+        const items = result && typeof result[Symbol.iterator] === "function" ? [...result] : [result];
+        registrations.push({ name, items });
+        return () => {};
+      },
       register: (spec, component) => ({ spec, component })
     },
-    locale: { register: (ns, dicts) => { dictionaries.push({ ns, dicts }); return () => {}; } }
+    locale: {
+      register: (ns, dicts) => { dictionaries.push({ ns, dicts }); return () => {}; },
+      bind: () => key => key
+    },
+    contextMenus: {
+      register: (contribution) => { menuRegistrations.push(contribution); return () => {}; },
+      notify: () => {}
+    }
   };
   exportsObj.apply(ctx);
   const slotNames = registrations.map(r => r.name);
-  for (const need of ["sidebar.workspaces.session.menu.item", "sidebar.footer.action", "shell.overlay"]) {
+  for (const need of ["contextMenu.icon", "sidebar.footer.action", "shell.overlay"]) {
     ok(slotNames.includes(need), `注册到 slot: ${need}`);
   }
-  ok(registrations.every(r => r.items.every(i => i && i.spec && i.spec.id)), "每个注册项都有 id");
+  ok(registrations.every(r => r.items.every(i => i && i.spec && (i.spec.id || i.spec.key))), "每个注册项都有 id 或 key");
   const overlayCount = registrations.find(r => r.name === "shell.overlay")?.items.length ?? 0;
-  eq(overlayCount, 3, "shell.overlay 注册了 toast、强制删除确认与回收站面板");
+  eq(overlayCount, 2, "shell.overlay 注册了强制删除确认与回收站面板");
+  ok(!slotNames.includes("sidebar.workspaces.session.menu.item"), "不再注册已标记 Legacy 的会话菜单插槽");
+  eq(menuRegistrations.length, 1, "通过官方 contextMenus 注册一项删除贡献");
+  eq(menuRegistrations[0]?.id, "session-cleaner.delete", "菜单贡献使用独立的命名空间 id");
+  eq(menuRegistrations[0]?.target, "session", "菜单贡献绑定官方 session 目标");
+  const menuActions = menuRegistrations[0]?.resolve({ sessionId: "session-test", displayTitle: "Test" }) ?? [];
+  eq(menuActions.length, 1, "会话菜单解析出一个删除动作");
+  eq(menuActions[0]?.danger, true, "删除动作保留危险语义");
+  eq(menuActions[0]?.icon?.key, "session-cleaner.trash", "删除动作使用插件自有图标");
+  ok(typeof menuActions[0]?.run === "function", "删除动作提供可执行回调");
   eq(dictionaries.length, 1, "注册了一份语言包");
   const zh = dictionaries[0].dicts.zh, en = dictionaries[0].dicts.en;
-  for (const key of ["trash.restored", "trash.restoredArchived", "trash.restoredMixed", "trash.purged", "trash.partialFailure", "trash.failureInvalid", "trash.failureEmpty", "trash.failureUnknown", "trash.failureNotDeleted", "toast.trashed", "toast.sessionActive", "toast.liveHandleUnavailable", "toast.backendUnsupported", "force.title", "force.message", "force.confirm", "force.busy", "menu.delete"]) {
+  for (const key of ["trash.restored", "trash.restoredArchived", "trash.restoredMixed", "trash.purged", "trash.partialFailure", "trash.failureInvalid", "trash.failureEmpty", "trash.failureUnknown", "trash.failureNotDeleted", "trash.noMatches", "trash.loadFailed", "trash.retry", "trash.restoreOne", "toast.trashed", "toast.viewTrash", "toast.sessionActive", "toast.liveHandleUnavailable", "toast.backendUnsupported", "force.title", "force.message", "force.confirm", "force.busy", "menu.delete", "detail.you", "detail.assistant"]) {
     ok(typeof zh[key] === "string" && zh[key] !== "", `中文语言包有 ${key}`);
     ok(typeof en[key] === "string" && en[key] !== "", `英文语言包有 ${key}`);
   }
   eq(Object.keys(zh).length, Object.keys(en).length, "中英文语言包键数一致（不会漏译）");
   ok(effects.some(l => String(l).includes("styles")), "注入了样式 effect");
+  ok(effects.some(l => String(l).includes("delete menu action")), "菜单动作通过 effect 注册并随插件卸载");
 }
 
 // ───────────────────────── 9b. 0.8.2 / 稳定版口径与 rc5 适配项 ─────────────────────────
@@ -923,17 +952,17 @@ console.log("\n[9b] 浮层拖拽区与旧格式工件");
     ok(mod.ARTIFACT_NAMES.includes(name), `工件扫描覆盖 ${name}`);
   }
   const clientSource = await readFile(join(ROOT, "lib", "client.js"), "utf8");
-  const layers = [...clientSource.matchAll(/className: "scl-layer"/g)];
-  eq(layers.length, 4, "四个全屏浮层都还在");
-  for (const [index, match] of layers.entries()) {
-    const nearby = clientSource.slice(match.index, match.index + 400);
-    ok(nearby.includes('"data-window-drag-exclude"'), `第 ${index + 1} 个浮层声明了 data-window-drag-exclude`);
-  }
+  eq([...clientSource.matchAll(/className: "scl-layer"/g)].length, 1, "所有模态层统一复用 SclModal");
+  ok(clientSource.includes('"data-window-drag-exclude"'), "SclModal 声明了 data-window-drag-exclude");
+  ok(clientSource.includes('"aria-modal": "true"'), "SclModal 提供 aria-modal 语义");
+  ok(clientSource.includes('event.key !== "Tab"'), "SclModal 实现 Tab 焦点陷阱");
+  ok(clientSource.includes('function onModalEscape') && clientSource.includes('modalStack.length === 0'), "SclModal 使用全局弹窗栈实现 Escape 关闭");
+  ok(clientSource.includes('"aria-expanded": expanded'), "对话轮次向辅助技术暴露展开状态");
   ok(/\.scl-footerSlot\{[^}]*width:auto/.test(clientSource), ".scl-footerSlot 使用 width:auto 自适应宽度");
   const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-// 0.8.8：验证基线推进到 0.4.0-rc.1；engines.dsh 仍仅声明下限 0.2.2-rc.5，不设上限（fail-closed 兜底）。
-  eq(manifest.engines?.dsh, ">=0.2.2-rc.5",
-    "package.json 仅声明 DSH 下限（0.2.2-rc.5），不设上限");
+// 0.8.9：客户端使用 DSH 0.4 官方菜单与主题接口；版本范围只声明下限，不设上限。
+  eq(manifest.engines?.dsh, ">=0.4.0-rc.2",
+    "package.json 以已验证的 DSH 0.4.0-rc.2 为下限且不设上限");
   ok(!mod.inject.includes("connection.authentication"),
     "connection.authentication 仅动态注入，不破坏 rc5 加载");
 }

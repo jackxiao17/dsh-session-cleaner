@@ -6,18 +6,30 @@ const manifest = JSON.parse(await readFile(new URL('../package.json', import.met
 const host = await readFile(new URL('../lib/index.js', import.meta.url), 'utf8');
 const readmeZh = await readFile(new URL('../README.md', import.meta.url), 'utf8');
 const readmeEn = await readFile(new URL('../README.en.md', import.meta.url), 'utf8');
-assert.equal(manifest.version, '0.8.8');
-assert.ok(host.includes('dsh-session-cleaner v0.8.8'), 'buildId must match package version');
-assert.equal(manifest.engines.dsh, '>=0.2.2-rc.5', 'lower bound only (verified at 0.4.0-rc.1); no upper bound by policy');
-assert.equal(manifest.engines.node, '>=24.9.0', 'Node range must include the verified runtime baseline');
+assert.equal(manifest.version, '0.8.9');
+assert.ok(host.includes('dsh-session-cleaner v0.8.9'), 'buildId must match package version');
+assert.equal(manifest.engines.dsh, '>=0.4.0-rc.2', 'DSH range must state the verified lower bound only, with no upper bound');
+assert.equal(manifest.engines.node, '^24.22.3 || >=26.13.1', 'Node range must match the verified DSH 0.4.0-rc.2 host baseline');
 for (const field of ['description', 'about']) {
-  assert.match(manifest[field], /0\.4\.0-rc\.1/, `${field} must name the 0.4.0-rc.1 verification baseline`);
+  assert.match(manifest[field], /0\.4\.0-rc\.2/, `${field} must name the 0.4.0-rc.2 verification baseline`);
+  assert.match(manifest[field], /不设上限/, `${field} must state that engines.dsh has no upper bound`);
   assert.doesNotMatch(manifest[field], /0\.3\.0-rc\.5/, `${field} must not retain the old verification baseline`);
   assert.doesNotMatch(manifest[field], /0\.2\.3-alpha/, `${field} must not advertise a specific alpha version`);
 }
-assert.match(readmeZh, /验证基线.*0\.4\.0-rc\.1/, 'Chinese README must state the 0.4.0-rc.1 verification baseline');
-assert.match(readmeEn, /verification baseline.*0\.4\.0-rc\.1/i, 'English README must state the 0.4.0-rc.1 verification baseline');
+assert.match(manifest.about, /no upper bound/i, 'the English About half must also state the no-upper-bound policy');
+assert.doesNotMatch(manifest.about, /\^0\.4\.0|only loads on DSH/, 'About must not claim an upper-bounded load range');
+assert.match(readmeZh, /验证基线.*0\.4\.0-rc\.2/, 'Chinese README must state the 0.4.0-rc.2 verification baseline');
+assert.match(readmeEn, /verification baseline.*0\.4\.0-rc\.2/i, 'English README must state the 0.4.0-rc.2 verification baseline');
+assert.match(readmeZh, /不设上限/, 'Chinese README must state that engines.dsh has no upper bound');
+assert.match(readmeEn, /no upper bound/i, 'English README must state that engines.dsh has no upper bound');
+assert.doesNotMatch(readmeZh + readmeEn, /0\.9\.[0-9]/, 'release docs must use the next GitHub version 0.8.9, not unpublished 0.9.x numbers');
 assert.doesNotMatch(readmeZh + readmeEn, /0\.2\.3-alpha/, 'READMEs must not advertise a specific alpha version');
+assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-context-menu'), 'Client activation must wait for the official context-menu module');
+assert.ok(manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-theme'), 'Client activation must wait for the official theme module');
+for (const file of ['lib/client.js', 'lib/index.js', 'lib/host-compat.js', 'lib/deletion-lock.js']) {
+  const text = await readFile(new URL(`../${file}`, import.meta.url), 'utf8');
+  assert.ok(!text.includes('@deepseek-ai/dsh-client-ui-primitives'), `${file} must not import DSH Client internals`);
+}
 
 // Current DSH calls createAgent(ownerCtx, options), resume(ownerCtx, options)
 // and, for a Session Fork, createFromData(ownerCtx, data, options). The capture

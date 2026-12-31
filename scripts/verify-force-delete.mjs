@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   createAgentHandleCapture,
   disposeLiveSessionsForTrash,
+  getSharedAgentHandleCapture,
 } from '../lib/index.js';
 
 let passed = 0;
@@ -301,6 +302,43 @@ try {
       error => error.code === 'lifecycle-check-failed' && /仍为 live/.test(error.message)
     );
     assert.equal(capture.handles.get('zombie'), item.handle);
+  });
+
+  await test('official handles survive an in-process plugin reload and remain disposable', async () => {
+    const item = fakeLifecycle('hot-reload');
+    const registry = {
+      async create() { return item.handle; },
+      async resume() { return item.handle; },
+      async createFromData() { return item.handle; },
+    };
+    const first = getSharedAgentHandleCapture(registry);
+    const restoreFirst = first.installRegistry(registry);
+    assert.equal(await registry.create(), item.handle);
+    assert.equal(first.handles.get('hot-reload'), item.handle);
+    restoreFirst();
+    assert.equal(first.handles.get('hot-reload'), item.handle, 'disposing the old plugin instance must not clear the official handle');
+
+    const second = getSharedAgentHandleCapture(registry);
+    assert.equal(second, first, 'the live registry must yield the same capture after reload');
+
+    // Simulate DSH HMR evicting and re-evaluating lib/index.js in the same
+    // process: a fresh module instance must still find the pre-reload handle.
+    const reloadedUrl = new URL('../lib/index.js', import.meta.url);
+    reloadedUrl.searchParams.set('hmr', String(Date.now()));
+    const reloaded = await import(reloadedUrl.href);
+    const afterModuleReload = reloaded.getSharedAgentHandleCapture(registry);
+    assert.equal(afterModuleReload, first, 'a re-evaluated module instance must share the process-global capture by registry identity');
+    assert.equal(afterModuleReload.handles.get('hot-reload'), item.handle, 'the pre-reload official handle must survive module eviction');
+    const restoreSecond = afterModuleReload.installRegistry(registry);
+    assert.equal(afterModuleReload.handles.get('hot-reload'), item.handle, 'installing the new capture wrapper must keep the old live handle');
+    const disposed = await disposeLiveSessionsForTrash(['hot-reload'], {
+      agents: item.agents, sessions: item.sessions, capture: afterModuleReload,
+    });
+    assert.deepEqual(disposed.map(row => row.sessionId), ['hot-reload']);
+    assert.equal(item.handle.calls, 1);
+    assert.equal(item.agents.has('hot-reload'), false);
+    restoreSecond();
+    assert.notEqual(getSharedAgentHandleCapture({}), first, 'an isolated host registry must get its own capture map');
   });
 } finally {
   console.log(`\n结果：${passed} 通过 / ${failed} 失败`);

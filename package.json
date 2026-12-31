@@ -1,8 +1,8 @@
 {
   "name": "dsh-session-cleaner",
-  "version": "0.8.8",
-  "description": "DSH 会话清理插件：冷会话直接移入可恢复回收站；已打开或最近浏览的会话在明确警告并确认后，通过 DSH 官方生命周期句柄关闭再删除。支持标题/正文搜索、恢复与彻底删除，清理工作区记账、置顶、归档和投影缓存；活动定时任务暂停而非删除，恢复时还原。SQLite、未知后端与自定义 sessions root 会安全拒绝。验证基线为 0.4.0-rc.1；engines.dsh 仅声明加载版本范围下限 >=0.2.2-rc.5，不设上限（验证基线不等于最低版本）。",
-  "about": "DSH 会话清理：可恢复回收站、确认后强制删除、定时任务恢复与彻底删除。验证基线 0.4.0-rc.1；engines.dsh 仅声明下限 >=0.2.2-rc.5，不设上限 | DSH session cleaner; verified at 0.4.0-rc.1; DSH range lower bound >=0.2.2-rc.5, no upper bound",
+  "version": "0.8.9",
+  "description": "DSH 会话清理插件：冷会话直接移入可恢复回收站；已打开或最近浏览的会话在明确警告并确认后，通过 DSH 官方生命周期句柄关闭再删除。搬到回收站前持有 DSH 公开的 sessionPersistence.reserveDeletion 跨进程删除锁；支持标题/正文搜索、恢复与彻底删除，清理工作区记账、置顶、归档和投影缓存；活动定时任务暂停而非删除，恢复时还原。回收站入口使用垃圾桶图标，对话记录显示“你 / 助手”标签，工具栏固定宽度并避免排序按钮换行；使用 DSH 0.4 官方 contextMenus、Theme 服务和语义 token，支持键盘焦点与辅助技术；SQLite、未知后端与自定义 sessions root 会安全拒绝。验证基线为运行中的 0.4.0-rc.2；engines.dsh 仅声明下限 >=0.4.0-rc.2，不设上限。",
+  "about": "DSH 会话清理：可恢复回收站、官方删除锁、确认后强制删除、定时任务恢复与彻底删除。界面包含垃圾桶入口、可见的“你 / 助手”标签和稳定的回收站工具栏。验证基线 0.4.0-rc.2；engines.dsh 仅声明下限 >=0.4.0-rc.2，不设上限 | DSH session cleaner; official deletion reservations, verified at 0.4.0-rc.2, loads on DSH >=0.4.0-rc.2 with no upper bound",
   "license": "MIT",
   "keywords": [
     "dsh",
@@ -43,7 +43,7 @@
     "README.en.md"
   ],
   "scripts": {
-    "test": "node scripts/verify-compat.mjs && node scripts/verify.mjs && node scripts/verify-safety.mjs && node scripts/verify-force-delete.mjs && node scripts/verify-client-layout.mjs && node scripts/verify-client-behavior.mjs"
+    "test": "node scripts/verify-compat.mjs && node scripts/verify.mjs && node scripts/verify-safety.mjs && node scripts/verify-force-delete.mjs && node scripts/verify-deletion-lock.mjs && node scripts/verify-client-layout.mjs && node scripts/verify-client-behavior.mjs"
   },
   "dsh": {
     "bundle": {
@@ -51,13 +51,15 @@
     },
     "client": {
       "inject": [
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-theme"
       ],
       "platform": "web"
     }
   },
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.2.2-rc.5"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.4.0-rc.2"
   }
 }

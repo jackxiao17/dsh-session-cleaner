@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "会话清理",
-    "description": "把冷会话搬进可恢复回收站，支持搜索、恢复与彻底删除；活动任务暂停/恢复，实时会话、活动后台任务与 SQLite/自定义 sessions root 安全拒绝。",
+    "description": "用 DSH 0.4 官方菜单与主题接口清理会话：搬入可恢复回收站前取得 sessionPersistence 删除锁；支持标题/正文搜索、逐条恢复与彻底删除，活动任务暂停/恢复，实时会话、活动后台任务与 SQLite/自定义 sessions root 安全拒绝。",
     "detail": "locale/detail.zh.md"
   }
 }

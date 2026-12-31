@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Session Cleaner",
-    "description": "Move cold sessions to a recoverable recycle bin with search, restore, and permanent delete; active schedules pause and resume, while live sessions, active jobs, SQLite, and custom sessions roots are safely refused.",
+    "description": "Clean sessions through DSH 0.4's official menu and theme APIs: acquire the sessionPersistence deletion reservation before moving to a recoverable recycle bin; search titles or content, restore single items, and permanently delete. Active schedules pause and resume; live sessions, active jobs, SQLite and custom session roots are safely refused.",
     "detail": "locale/detail.en.md"
   }
 }

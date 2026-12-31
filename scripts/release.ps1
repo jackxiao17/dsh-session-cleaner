@@ -92,13 +92,15 @@ New-Item -ItemType Directory -Path (Join-Path $stageRoot 'lib') -Force | Out-Nul
 foreach ($f in 'package.json', 'README.md', 'README.en.md', 'LICENSE', 'cordis.patch.yml') {
     Copy-Item -LiteralPath (Join-Path $repoRoot $f) -Destination $stageRoot -Force
 }
-Copy-Item -LiteralPath (Join-Path $repoRoot 'lib\client.js') -Destination (Join-Path $stageRoot 'lib') -Force
-Copy-Item -LiteralPath (Join-Path $repoRoot 'lib\index.js')  -Destination (Join-Path $stageRoot 'lib') -Force
+Copy-Item -Path (Join-Path $repoRoot 'lib\*') -Destination (Join-Path $stageRoot 'lib') -Force
 # 图标与本地化：插件页的图标 / 标题 / 描述依赖它们，必须随发行包一起分发
 Copy-Item -LiteralPath (Join-Path $repoRoot 'icon.svg') -Destination $stageRoot -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'locale')   -Destination $stageRoot -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'assets')   -Destination $stageRoot -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'screenshots.json') -Destination $stageRoot -Force
+foreach ($required in 'lib\client.js', 'lib\index.js', 'lib\host-compat.js', 'lib\deletion-lock.js', 'locale\zh.json', 'locale\en.json', 'locale\detail.zh.md', 'locale\detail.en.md', 'icon.svg') {
+    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot $required))) { throw "发行包缺少运行文件: $required" }
+}
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path $stageRoot -DestinationPath $zipPath -CompressionLevel Optimal
 $sha = (Get-FileHash $zipPath -Algorithm SHA256).Hash
@@ -116,13 +118,16 @@ if ($SkipSync) {
     )
     foreach ($t in $targets) {
         if (-not (Test-Path $t)) { Write-Warn2 "不存在（跳过）: $t"; continue }
-        if ($DryRun) { Write-Plan "覆盖 $t\lib\client.js、lib\index.js、package.json、icon.svg、locale\"; continue }
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'lib\client.js') -Destination (Join-Path $t 'lib\client.js') -Force
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'lib\index.js')  -Destination (Join-Path $t 'lib\index.js')  -Force
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json')  -Destination (Join-Path $t 'package.json')  -Force
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'icon.svg')      -Destination (Join-Path $t 'icon.svg')      -Force
-        if (Test-Path (Join-Path $t 'locale')) { Remove-Item (Join-Path $t 'locale') -Recurse -Force }
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'locale')        -Destination $t -Recurse -Force
+        if ($DryRun) { Write-Plan "覆盖 $t 下的 lib、locale、assets、package.json、README、icon.svg 等发布文件"; continue }
+        New-Item -ItemType Directory -Path (Join-Path $t 'lib') -Force | Out-Null
+        Copy-Item -Path (Join-Path $repoRoot 'lib\*') -Destination (Join-Path $t 'lib') -Force
+        foreach ($dir in 'locale', 'assets') {
+            New-Item -ItemType Directory -Path (Join-Path $t $dir) -Force | Out-Null
+            Copy-Item -Path (Join-Path $repoRoot "$dir\*") -Destination (Join-Path $t $dir) -Recurse -Force
+        }
+        foreach ($file in 'package.json', 'cordis.patch.yml', 'icon.svg', 'LICENSE', 'README.md', 'README.en.md', 'screenshots.json') {
+            Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination (Join-Path $t $file) -Force
+        }
         $installed = (Get-Content -LiteralPath (Join-Path $t 'package.json') -Raw | ConvertFrom-Json).version
         Write-Ok "$t  ->  $installed"
     }
@@ -298,10 +303,13 @@ if ($SkipRelease) {
         '已装用户直接覆盖两处插件目录即可（详见 README「开发与同步」）。'
         ''
         '### 本次更新'
-        '修复 DSH 0.4.0-rc.1 的强制删除：新增 `ctx.agents`（`AgentRegistry`）的 `create` / `resume` / `createFromData` 官方 `AgentHandle` 捕获，保留旧版 `AgentLoop` 捕获；适配 workspace 存储域 v3 主目录；验证基线更新为 DSH `0.4.0-rc.1`，并补充回归测试；详见 README「更新记录」。'
+        '- 接入 DSH 0.4 官方 `contextMenus`、Theme token 与 `sessionPersistence.reserveDeletion()` 删除锁；活动会话先做无副作用预检并保留强制删除确认，确认后通过官方 `AgentHandle.dispose()` 关闭再搬移；句柄捕获在进程级 WeakMap 中按 `AgentRegistry` 共享，DSH HMR 或插件重载后仍可使用。'
+        '- 完善回收站体验：垃圾桶入口、默认不抢搜索框焦点、搜索区/筛选区分组不拆行、固定宽度下拉与长路径中间省略、“你 / 助手”标签、焦点陷阱/Escape/焦点归还，以及结构化 HTTP 409 的 `forceAvailable` 传递。'
+        '- 修复启动对账回滚顺序与失败快照保留、`origin: side` 子会话级联、归档会话任务恢复、原工作区缺失的降级恢复、pending 空白会话提示、批量恢复失败汇总和详情请求竞态。'
+        '详见 README「更新记录」。'
         ''
         '### 兼容口径'
-        '当前验证基线为 DSH `0.4.0-rc.1`（逐项复核的宿主版本，不是最低版本）；`engines.dsh` 仅声明加载范围下限 `>=0.2.2-rc.5`，不设上限（fail-closed：更新的大版本上最坏是功能降级或拒绝操作，不会产生误删）；alpha 版未做完整兼容性测试，不承诺支持。'
+        '当前验证基线为 DSH `0.4.0-rc.2`（本机正在运行并逐项复核的宿主版本）；`engines.dsh` 仅声明下限 `>=0.4.0-rc.2`，不设上限。低于下限的 DSH 0.2/0.3 请继续使用 0.8.8；更高版本上按 fail-closed 设计，最坏是功能降级或拒绝操作，不会产生误删。'
         ''
         '### 校验'
         "``SHA256($zipName) = $sha``"

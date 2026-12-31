@@ -125,6 +125,8 @@ function makeHost(fixture, options = {}) {
     subagentDrain: [],
     subagentRoot: [],
     subagentCapacity: [],
+    deletionReserve: [],
+    deletionRelease: [],
     cacheWrite: [],
     lifecycle: [],
     stopSessionTasks: [],
@@ -139,10 +141,10 @@ function makeHost(fixture, options = {}) {
   const schedules = clone(options.schedules ?? []);
 
   const workspace = {
-    id: "ws-safety",
+    id: options.workspaceId ?? "ws-safety",
     ...(options.workspaceV3 === true
       ? { defaultEnvironmentId: "env-safety" }
-      : { path: CWD }),
+      : { path: options.workspacePath ?? CWD }),
     get sessionIds() { return [...slots]; },
     async attachSession(id) { if (!slots.includes(id)) slots.unshift(id); },
     async detachSession(id) {
@@ -300,6 +302,15 @@ function makeHost(fixture, options = {}) {
       if (request.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== row.updatedAt) {
         return { id: row.id, code: "schedule_conflict" };
       }
+      if (options.scheduleRejectArchived === true && request.patch?.active === true) {
+        const targets = [
+          row.target?.sessionId,
+          ...(Array.isArray(row.involvedSessionIds) ? row.involvedSessionIds : [])
+        ].filter(id => typeof id === "string");
+        if (targets.some(id => globalState.archivedSessionIds.includes(id))) {
+          return { id: row.id, code: "invalid_rule", error: "session is archived" };
+        }
+      }
       Object.assign(row, clone(request.patch ?? {}));
       if (row.active === false) row.status = "paused";
       else if (row.active === true) row.status = "active";
@@ -320,6 +331,29 @@ function makeHost(fixture, options = {}) {
   };
 
   const sessionPersistence = options.noPersistence ? undefined : {
+    ...(options.defaultJsonlPersistenceId === true
+      ? { persistenceId: JSON.stringify(["jsonl", fixture.sessionsRoot]) }
+      : options.persistenceId !== undefined ? { persistenceId: options.persistenceId } : {}),
+    capabilities() { return { delete: options.noDeleteCapability === true ? false : true }; },
+    ...(options.noReserveDeletion === true ? {} : {
+      async reserveDeletion(id) {
+        calls.deletionReserve.push(id);
+        if (options.reserveDeletionError) throw options.reserveDeletionError;
+        // DSH's JSONL backend refuses a deletion reservation while the same
+        // Session has a live writer. Model that real ownership conflict so a
+        // live Agent/Session cannot be mistaken for a generic lock failure
+        // before the force-delete decision is made.
+        if (liveAgents.has(id) || liveSessions.has(id)) {
+          throw Object.assign(new Error("already owned by a live writer"), { name: "SessionAlreadyOwnedError" });
+        }
+        return {
+          async release() {
+            calls.deletionRelease.push(id);
+            if (options.releaseDeletionError) throw options.releaseDeletionError;
+          }
+        };
+      }
+    }),
     async stat(id) {
       calls.persistenceStat.push(id);
       if (Object.hasOwn(options, "snapshot")) {
@@ -598,6 +632,7 @@ try {
     const problems = await rejectedWithoutMutationProblems(fixture, host, response, "session-active");
     expectCondition(problems, response.body?.reason === "live-handle-unavailable", "缺少官方句柄时应返回 live-handle-unavailable 原因");
     expectCondition(problems, response.body?.forceAvailable !== true, "缺少官方句柄时不得提供 forceAvailable");
+    expectCondition(problems, host.calls.deletionReserve.length === 0, "活动会话应先进入强制删除判断，不应先尝试取得删除锁");
     expectCondition(problems, host.calls.cancel.length === 0, "调用了 agent.cancel");
     expectCondition(problems, host.calls.scopeDispose.length === 0, "调用了 agent.scope.dispose");
     expectCondition(problems, host.calls.agentStoreDelete.length === 0, "调用了 agents.store.delete");
@@ -624,6 +659,7 @@ try {
     assert.equal(ordinary.status, 409);
     assert.equal(ordinary.body.code, "session-active");
     assert.equal(ordinary.body.forceAvailable, true, "有官方 root 句柄时应允许 force 确认");
+    assert.deepEqual(host.calls.deletionReserve, [], "普通删除应先判断 live 状态，不能先被写入锁拒绝");
     assert.equal(host.calls.forceDispose.length, 0, "普通删除不应销毁 live Agent");
     const forced = await call(host, "POST", "/trash", { sessionId: SID, force: true });
     assert.equal(forced.status, 200, `force trash 应成功，实际 ${forced.status}: ${JSON.stringify(forced.body)}`);
@@ -1029,6 +1065,40 @@ try {
     assertNoProblems(problems);
   }));
 
+  await test("已归档会话的定时任务：先恢复任务再重新归档，任务不能因宿主归档校验而停在 paused", () => scenario({ schedules: [activeSchedule()], scheduleRejectArchived: true }, async (_fixture, host) => {
+    host.globalState.archivedSessionIds.push(SID);
+    const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+    assert.equal(trashed.status, 200, `trash 应成功，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+    assert.equal(host.globalState.archivedSessionIds.includes(SID), false, "trash 后应移除归档标记");
+    assert.equal(host.schedules.find(row => row.id === SCHEDULE_ID)?.status, "paused", "trash 后任务应暂停");
+
+    const restored = await call(host, "POST", "/trash/restore", { sessionId: SID });
+    assert.equal(restored.status, 200, `归档会话 restore 应成功，实际 ${restored.status}: ${JSON.stringify(restored.body)}`);
+    assert.equal(host.globalState.archivedSessionIds.includes(SID), true, "restore 后应重新归档");
+    assert.equal(host.schedules.find(row => row.id === SCHEDULE_ID)?.status, "active", "归档会话的定时任务应在重新归档前恢复 active");
+    assert.equal(restored.body?.result?.schedulesResumeSkipped ?? 0, 0, "归档会话不应有被跳过的定时任务");
+  }));
+
+  await test("回收站条目已提交后 schedule.catalog 瞬时失败：请求仍应成功，不能误报 500 让用户重试 404", () => scenario({ schedules: [activeSchedule()] }, async (fixture, host) => {
+    const schedule = host.scheduleService;
+    const catalog = schedule.catalog;
+    let calls = 0;
+    schedule.catalog = async (...args) => {
+      calls++;
+      // 1: captureSession 记录任务快照；2: pauseSessionSchedules 读取并暂停；
+      // 3: 提交成功后的回报计数。前两次必须成功，第三次才模拟瞬时故障。
+      if (calls > 2) throw new Error("catalog temporarily unavailable");
+      return await catalog.apply(schedule, args);
+    };
+
+    const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+    assert.equal(trashed.status, 200, `文件与快照已提交后不应返回失败，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+    assert.equal(trashed.body?.result?.trashed, true, "响应应确认已移入回收站");
+    assert.equal(existsSync(itemPath(fixture, SID)), true, "回收站目录应已提交");
+    assert.equal(existsSync(metaPath(fixture, SID)), true, "快照应已提交");
+    assert.equal(host.schedules.find(row => row.id === SCHEDULE_ID)?.status, "paused", "任务应已暂停");
+  }));
+
   await test("restore 时 schedule.edit 缺失：恢复成功但 schedulesResumeSkipped>0", () => scenario({ schedules: [activeSchedule()] }, async (fixture, host) => {
     const trashed = await call(host, "POST", "/trash", { sessionId: SID });
     assert.equal(trashed.status, 200, `trash 应成功，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
@@ -1394,6 +1464,81 @@ try {
     }
   });
 
+  await test("准备态删除中父与一个子已进回收站、另一个子仍在原位：启动对账必须先子后父回滚，不能把子会话埋进父目录", async () => {
+    const fixture = await createFixture();
+    const childHeader = makeHeader(CHILD, { parentSession: SID, origin: "subagent", delegationDepth: 1 });
+    const child = await fixture.createSession(CHILD, childHeader);
+    const secondChildId = "session-safety-child-0002";
+    const secondChildHeader = makeHeader(secondChildId, { parentSession: SID, origin: "subagent", delegationDepth: 1 });
+    const secondChild = await fixture.createSession(secondChildId, secondChildHeader);
+    const anchor = "session-order-anchor";
+    let host = makeHost(fixture);
+    host.slots.splice(0, host.slots.length, SID, CHILD, secondChildId, anchor);
+    mod.apply(host.ctx);
+    try {
+      const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+      assert.equal(trashed.status, 200, `trash 应成功，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+      const itemDir = itemPath(fixture, SID);
+      const metaFile = metaPath(fixture, SID);
+      const meta = JSON.parse(await readFile(metaFile, "utf8"));
+      assert.equal(meta.descendants?.length, 2, "测试快照应包含两个子会话");
+      assert.equal(meta.workspaceId, "ws-safety", "父快照应记录工作区");
+      assert.equal(meta.descendants.find(row => row.id === CHILD)?.workspaceId, "ws-safety", "第一个子快照应记录工作区");
+      assert.equal(meta.descendants.find(row => row.id === secondChildId)?.workspaceId, "ws-safety", "第二个子快照应记录工作区");
+
+      // 模拟“父会话与第一个子会话已搬进回收站，第二个子会话尚未搬”时崩溃。
+      await rename(join(itemDir, ".children", secondChildId), secondChild.dir);
+      await writeFile(metaFile, JSON.stringify({ ...meta, stage: "prepared", filesMoved: false }));
+      host.dispose();
+
+      host = makeHost(fixture);
+      host.slots.splice(0, host.slots.length, anchor);
+      mod.apply(host.ctx);
+      await new Promise(resolve => setTimeout(resolve, 150));
+
+      assert.equal(existsSync(sessionDir(fixture, SID)), true, "父会话应回滚到原位");
+      assert.equal(existsSync(child.dir), true, "已搬走的子会话应回滚到自己的原目录，而不是留在父目录的 .children 下");
+      assert.equal(existsSync(join(sessionDir(fixture, SID), ".children", CHILD)), false, "子会话不能埋在父会话目录里");
+      assert.equal(await readIfPresent(child.artifact), child.content, "回滚后的子会话工件内容必须完整");
+      assert.equal(await readIfPresent(secondChild.artifact), secondChild.content, "未搬走的第二个子会话不能被覆盖或损坏");
+      assert.equal(existsSync(join(itemDir, ".children", CHILD)), false, "子会话回收站副本应已搬回");
+      assert.equal(existsSync(metaFile), false, "所有成员都确认回家且元数据恢复后才撤掉快照");
+      assert.equal(host.slots.includes(SID), true, `父会话工作区槽位应恢复，实际 ${JSON.stringify(host.slots)}`);
+      assert.equal(host.slots.includes(CHILD), true, `子会话工作区槽位应恢复，实际 ${JSON.stringify(host.slots)}`);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  await test("原工作区已被删除：恢复按降级结果成功并清除快照，不能把已回家的会话永久卡在回收站", async () => {
+    const fixture = await createFixture();
+    const cacheBefore = fixture.cacheContent.get(SID);
+    let host = makeHost(fixture);
+    mod.apply(host.ctx);
+    try {
+      const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+      assert.equal(trashed.status, 200, `trash 应成功，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+      host.dispose();
+
+      // 原工作区已被删除/重建到别处：id 与主目录都不再匹配快照。
+      host = makeHost(fixture, {
+        workspaceId: "ws-recreated-elsewhere",
+        workspacePath: join(fixture.home, "another-workspace")
+      });
+      mod.apply(host.ctx);
+
+      const restored = await call(host, "POST", "/trash/restore", { sessionId: SID });
+      assert.equal(restored.status, 200, `原工作区不存在时恢复应按降级成功，实际 ${restored.status}: ${JSON.stringify(restored.body)}`);
+      assert.equal(restored.body?.result?.attached, false, "应如实回报未能挂回侧栏");
+      assert.match(restored.body?.result?.warning ?? "", /未能挂回侧栏|原工作区/, "应返回降级 warning");
+      assert.equal(existsSync(sessionDir(fixture, SID)), true, "会话文件应已回到原位");
+      assert.equal(await readIfPresent(cachePath(fixture, SID)), cacheBefore, "投影缓存应恢复");
+      assert.equal(existsSync(metaPath(fixture, SID)), false, "降级恢复完成后快照应清除，不能永久卡住");
+    } finally {
+      host.dispose();
+    }
+  });
+
   console.log("\n[3] sessionPersistence 后端与路径必须 fail closed");
   const backendCases = [
     {
@@ -1427,7 +1572,44 @@ try {
     }));
   }
 
-  console.log("\n[4] 子代理 header 与深度边界");
+  await test("默认 JSONL 的 pending 会话（stat 没有 location）返回明确的 session-pending，不误报为不支持的后端", () => scenario({
+    snapshot: (_id, fixture) => makeSnapshot(fixture, SID),
+    defaultJsonlPersistenceId: true
+  }, async (fixture, host) => {
+    const response = await call(host, "POST", "/trash", { sessionId: SID });
+    const problems = await rejectedWithoutMutationProblems(fixture, host, response, "session-pending");
+    expectCondition(problems, response.status === 409, `应返回 409，实际 ${response.status}`);
+    expectCondition(problems, /尚未写入磁盘|pending|空白会话/i.test(response.body?.error ?? ""), "错误文案应提示空白会话尚未落盘，而不是后端不支持");
+    expectCondition(problems, !/仅支持默认 JSONL|unsupported/i.test(response.body?.error ?? ""), "不应把 pending 会话误报为不支持的后端");
+    assertNoProblems(problems);
+  }));
+
+  await test("缺少公开 reserveDeletion 时返回 409 unsupported-backend，且无副作用", () => scenario({ noReserveDeletion: true }, async (fixture, host) => {
+    const response = await call(host, "POST", "/trash", { sessionId: SID });
+    const problems = await rejectedWithoutMutationProblems(fixture, host, response, "unsupported-backend");
+    expectCondition(problems, host.calls.deletionReserve.length === 0, "缺少删除锁接口时不应尝试搬移");
+    assertNoProblems(problems);
+  }));
+
+  await test("存储声明 delete=false 时返回 409 unsupported-backend，且无副作用", () => scenario({ noDeleteCapability: true }, async (fixture, host) => {
+    const response = await call(host, "POST", "/trash", { sessionId: SID });
+    const problems = await rejectedWithoutMutationProblems(fixture, host, response, "unsupported-backend");
+    expectCondition(problems, host.calls.deletionReserve.length === 0, "存储不支持删除时不应取得删除锁");
+    assertNoProblems(problems);
+  }));
+
+  await test("删除锁被活动写句柄占用时返回 409 session-active，且无副作用", () => {
+    const busy = Object.assign(new Error("already owned"), { name: "SessionAlreadyOwnedError" });
+    return scenario({ reserveDeletionError: busy }, async (fixture, host) => {
+      const response = await call(host, "POST", "/trash", { sessionId: SID });
+      const problems = await rejectedWithoutMutationProblems(fixture, host, response, "session-active");
+      expectCondition(problems, host.calls.deletionReserve.includes(SID), "删除前应尝试取得官方删除锁");
+      expectCondition(problems, host.calls.deletionRelease.length === 0, "未取得的锁不应错误释放");
+      assertNoProblems(problems);
+    });
+  });
+
+  console.log("\n[4] 子会话 header 与深度边界");
   await test("只有 origin='subagent' 才级联；缺少 origin 的 parentSession 子会话必须留在原地", () => scenario({}, async (fixture, host) => {
     const childHeader = makeHeader(CHILD, { parentSession: SID, delegationDepth: 1 });
     const child = await fixture.createSession(CHILD, childHeader);
@@ -1441,6 +1623,27 @@ try {
     expectCondition(problems, !host.calls.cacheDelete.includes(CHILD), "缺少 origin 的子会话调用了 cache.delete");
     expectCondition(problems, !existsSync(join(itemPath(fixture, SID), ".children", CHILD)), "缺少 origin 的子会话进入父项 .children");
     assertNoProblems(problems);
+  }));
+
+  await test("origin='side' 会话随父会话进入回收站并可恢复；rewind 不级联", () => scenario({}, async (fixture, host) => {
+    const sideId = "session-safety-side-0001";
+    const rewindId = "session-safety-rewind-0001";
+    const side = await fixture.createSession(sideId, makeHeader(sideId, { parentSession: SID, origin: "side" }));
+    const sideCacheBefore = fixture.cacheContent.get(sideId);
+    const rewind = await fixture.createSession(rewindId, makeHeader(rewindId, { parentSession: SID, origin: "rewind" }));
+    const trashed = await call(host, "POST", "/trash", { sessionId: SID });
+    assert.equal(trashed.status, 200, `父会话 trash 应成功，实际 ${trashed.status}: ${JSON.stringify(trashed.body)}`);
+    assert.equal(trashed.body?.result?.descendantsCount, 1, "side 应级联，rewind 不应级联");
+    assert.equal(existsSync(side.dir), false, "side 会话目录应随父会话进入回收站");
+    assert.equal(existsSync(join(itemPath(fixture, SID), ".children", sideId)), true, "side 会话应位于父项 .children 下");
+    assert.equal(existsSync(rewind.dir), true, "rewind 会话目录必须留在原位");
+    assert.equal(await readIfPresent(rewind.artifact), rewind.content, "rewind 会话工件不能变化");
+
+    const restored = await call(host, "POST", "/trash/restore", { sessionId: SID });
+    assert.equal(restored.status, 200, `恢复应成功，实际 ${restored.status}: ${JSON.stringify(restored.body)}`);
+    assert.equal(existsSync(side.dir), true, "side 会话应随父会话恢复到原位");
+    assert.equal(await readIfPresent(side.artifact), side.content, "side 会话工件内容应完整");
+    assert.equal(await readIfPresent(cachePath(fixture, sideId)), sideCacheBefore, "side 会话缓存应恢复");
   }));
 
   await test("32 层合法子代理树成功进入回收站", () => scenario({}, async (fixture, host) => {
